@@ -71,6 +71,7 @@ class McpConfig:
 class myclaudeconfig:
     host: str = _DEFAULT_HOST
     port: int = _DEFAULT_PORT
+    allow_global_events: bool = False
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
     llm: LlmConfig = field(default_factory=LlmConfig)
@@ -371,6 +372,7 @@ def _env_bool(name: str, default: bool) -> bool:
 
 #myclaude的环境变量覆盖config
 def _apply_env(config:myclaudeconfig)->None:
+    config.allow_global_events = _env_bool("MYCLAUDE_ALLOW_GLOBAL_EVENTS", False)
     host=os.environ.get("MYCLAUDE_HOST")
     if host is not None:
         config.host=host

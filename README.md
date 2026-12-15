@@ -86,7 +86,14 @@ Agent 采用 ReAct 循环：模型返回 `tool_use` 就执行工具并回填 `to
 2. `SessionManager` 校验会话、解析 `/skill` 前缀并生成工具白名单，把用户消息写入 `thread.jsonl`，创建 `AgentRunner`。
 3. `AgentRunner` 读取历史与 `context.md` / `notes.md` 构造 `ExecutionContext`，装配工具注册表、事件写入器与追踪器。
 4. `AgentLoop` 循环：`provider.chat()` 流式产出 → `tool_use` → `invoke_tool()`（参数校验、权限审批、超时与重试）→ 回填 `tool_result` → 直到 `end_turn` 或 `max_steps`。
-5. 事件并行分发给 `EventWriter`（`events.jsonl`）、IPC 广播器和 Trace；run 结束后仅把本轮新增消息追加回 `thread.jsonl`。
+5. 每个 run 通过独立的事件总线写入自己的 `events.jsonl`，再将事件转发至守护进程的 IPC 广播器和 Trace。结束后仅把本轮新增消息追加回 `thread.jsonl`。
+
+### 事件订阅与隔离
+
+- 主任务和子代理各自记录自己的 `run_id`。子代理继承 `session_id`，通过 `subagent.started` 和 `subagent.finished` 的 `parent_run_id` 关联父任务。日志关闭时解除订阅。普通观察者报错会记入日志，其余观察者继续接收事件。
+- Chat 和 TUI 先创建会话，再通过同一连接订阅 `session:<session_id>`。单次任务把 `event_topics` 随 `agent.run` 发送，服务端在启动前订阅对应的 `run:<run_id>`，任务结束时自动解除订阅。
+- `event.subscribe` 校验会话和运行归属。跨连接的全局监控默认关闭。只有在可信的本地调试环境中，才应给守护进程设置 `MYCLAUDE_ALLOW_GLOBAL_EVENTS=1`，这会允许所有能连接它的客户端显式请求 `global`。全局监控不负责接收审批请求。审批请求无法送达所属客户端时拒绝该次操作。
+- RPC 回放 `replay_from_run` 受订阅范围限制，并逐条匹配运行 ID 和主题。已结束的范围仅返回回放结果，`subscriber_id` 为 `null`。同一连接重复订阅相同主题和范围会复用订阅。TUI 的 `--replay` 从本机历史文件读取指定运行，随后创建新会话。历史事件不触发实时审批。
 
 **时序图**
 
@@ -274,6 +281,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 |---|---|
 | `MYCLAUDE_CONFIG` | 指定唯一的配置文件路径 |
 | `MYCLAUDE_HOST` / `MYCLAUDE_PORT` | 守护进程监听地址（默认 `127.0.0.1:7437`） |
+| `MYCLAUDE_ALLOW_GLOBAL_EVENTS` | 允许客户端主动订阅全局事件，默认关闭 |
 | `MYCLAUDE_LOG_LEVEL` | 日志级别，默认 `INFO` |
 | `MYCLAUDE_LOG_FILE` | 日志文件路径，空字符串关闭文件日志 |
 | `MYCLAUDE_LOG_FORMAT` | `text` 或 `json` |
@@ -310,7 +318,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 - 决策：`allow_once`、`always_allow`、`deny_once`、`always_deny`。
 - 「永久」决策写入 `~/.myclaude/policy.toml` 的 `[always]` 表，下次启动继续生效。
 - `bash` 额外做目录外启发式检测（绝对路径、`~`、`..`、`$HOME`、盘符路径等）；命中即强制 `ask`，即使配置了允许规则。
-- 审批默认等待 60 秒，超时按拒绝处理；客户端断开不会取消挂起的审批。
+- 审批默认等待 60 秒，超时按拒绝处理。只有所属会话的连接可以答复，断开时解除该连接的订阅并拒绝仍在等待的审批。
 
 ---
 

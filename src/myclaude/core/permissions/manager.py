@@ -9,6 +9,7 @@ from datetime import UTC
 from pathlib import Path
 from typing import Any
 
+from myclaude.core.events.bus import PermissionDeliveryError
 from myclaude.core.permissions.policy import (
     DEFAULT_POLICIES,
     PermissionDecision,
@@ -111,27 +112,29 @@ class PermissionManager:
             tool_name=tool_name,
         )
 
-        await event_emitter(
-            {
-                "type": "permission.requested",
-                "tool_use_id": tool_use_id,
-                "tool_name": tool_name,
-                "params": params,
-                "param_preview": param_preview(tool_name, params),
-                "session_id": session_id,
-                "ts": _now(),
-            }
-        )
-
         try:
+            await event_emitter(
+                {
+                    "type": "permission.requested",
+                    "tool_use_id": tool_use_id,
+                    "tool_name": tool_name,
+                    "params": params,
+                    "param_preview": param_preview(tool_name, params),
+                    "session_id": session_id,
+                    "ts": _now(),
+                }
+            )
             if self.timeout_s > 0:
                 raw = await asyncio.wait_for(future, timeout=self.timeout_s)
             else:
                 raw = await future
+        except PermissionDeliveryError:
+            return False, "undeliverable"
         except asyncio.TimeoutError:
-            self.pending.pop(tool_use_id, None)
             logger.info("permission: timeout tool_use_id=%s tool=%s", tool_use_id, tool_name)
             return False, "timeout"
+        finally:
+            self.pending.pop(tool_use_id, None)
 
         allowed = self._apply_response(raw, session_id, tool_name)
         return allowed, raw

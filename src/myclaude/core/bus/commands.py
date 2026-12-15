@@ -16,6 +16,7 @@ class PongResult(BaseModel):
 class AgentRunCommand(BaseModel):
     type:Literal["agent.run"]="agent.run"
     goal:str
+    event_topics: list[str] | None = None
 
 
 class AgentRunResult(BaseModel):
@@ -24,11 +25,11 @@ class AgentRunResult(BaseModel):
 class EventSubscriberCommand(BaseModel):
     type:Literal["event.subscribe"]="event.subscribe"
     topic:list[str] #定义得如["step.*"]模式
-    scope:str="global"
+    scope: str
     replay_from_run:str | None=None
 
 class EventSubscriberResult(BaseModel):
-    subscriber_id:str
+    subscriber_id: str | None
     replayed_count:int=0
 
 class SessionCreateCommand(BaseModel):

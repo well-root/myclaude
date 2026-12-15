@@ -97,8 +97,10 @@ async def _run_via_daemon(goal: str, config: myclaudeconfig) -> int:
 
     async def process(event: dict[str, Any]) -> None:
         nonlocal exit_code
+        if event.get("run_id") != run_id:
+            return
         await printer.handle(event)
-        if event.get("type") == "run.finished" and event.get("run_id") == run_id:
+        if event.get("type") == "run.finished":
             if event.get("status") != "success":
                 exit_code = 1
             finished.set()
@@ -114,12 +116,10 @@ async def _run_via_daemon(goal: str, config: myclaudeconfig) -> int:
     loop_task = asyncio.create_task(client.run_event_loop())
 
     try:
-        # 必须先订阅再触发 run，否则漏掉 run.started
-        await client.send_command(
-            "event.subscribe",
-            {"topic": _TOPICS, "scope": "global"},
+        # Core 在调度任务前为当前连接登记本次 run 的订阅。
+        result = await client.send_command(
+            "agent.run", {"goal": goal, "event_topics": _TOPICS}
         )
-        result = await client.send_command("agent.run", {"goal": goal})
         run_id = result["run_id"]
 
         # 补放 run.started 等早到的事件

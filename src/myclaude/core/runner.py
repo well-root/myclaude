@@ -113,9 +113,9 @@ class AgentRunner:
         global_ctx=load_context_file(Path("~/.myclaude/context.md"))
         project_ctx=load_context_file(Path(".myclaude/context.md"))
 
-        # 有外部 bus 就用外部 bus（daemon 的全局 bus）；
-        # 没有就新建一个本地 bus，保持 s1 的直接调用方式不变。
-        bus = self.bus if self.bus is not None else EventBus()
+        # 单向转发，守护进程不持有本轮的 writer 和额外观察者。
+        session_id_str = session.id if session is not None else ""
+        bus = EventBus(parent=self.bus, session_id=session_id_str)
         for handler in self.extra_handlers:
             bus.subscribe(handler)
 
@@ -136,7 +136,7 @@ class AgentRunner:
         #每次run就保存一个独立的.tasks目录
         task_manager = TaskManager(run_path / ".tasks")
 
-        async with EventWriter(run_path/"events.jsonl") as writer:
+        async with EventWriter(run_path / "events.jsonl", run_id=run_id) as writer:
             writer.subscribe(bus)
             await bus.publish(RunStartedEvent(run_id=run_id,goal=goal,ts=_now(),))
             cancelled=False
@@ -152,7 +152,6 @@ class AgentRunner:
 
 #工具调用
 
-                session_id_str = session.id if session is not None else ""
                 child_runs_dir = (
                     store.runs_dir(session.id)
                     if session is not None and store is not None

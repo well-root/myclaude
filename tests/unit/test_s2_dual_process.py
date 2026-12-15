@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from myclaude.core.transport.socket_client import SocketClient
+from myclaude.core.transport.socket_client import IpcError, SocketClient
 
 
 class EventClient:
@@ -29,10 +29,11 @@ class EventClient:
         self,
         topics: list[str],
         replay_from_run: str | None = None,
+        scope: str = "global",
     ) -> dict:
         params: dict = {
             "topic": topics,
-            "scope": "global",
+            "scope": scope,
         }
         if replay_from_run is not None:
             params["replay_from_run"] = replay_from_run
@@ -75,9 +76,8 @@ async def test_agent_run_returns_matching_run_id(
     await client.connect()
 
     try:
-        await client.subscribe(["run.*"])
         result = await client.client.send_command(
-            "agent.run", {"goal": "hello"}
+            "agent.run", {"goal": "hello", "event_topics": ["run.*"]}
         )
         run_id = result["run_id"]
 
@@ -88,6 +88,7 @@ async def test_agent_run_returns_matching_run_id(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("running_daemon", ["monitor"], indirect=True)
 async def test_two_clients_both_receive_broadcast(
     running_daemon: tuple[str, int],
 ) -> None:
@@ -114,6 +115,7 @@ async def test_two_clients_both_receive_broadcast(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("running_daemon", ["monitor"], indirect=True)
 async def test_replay_after_run(
     running_daemon: tuple[str, int],
 ) -> None:
@@ -147,3 +149,50 @@ async def test_replay_after_run(
         assert replayed["run_id"] == run_id
     finally:
         await c2.close()
+
+
+async def test_default_clients_only_receive_their_own_session(running_daemon):
+    a, b = EventClient(*running_daemon), EventClient(*running_daemon)
+    await a.connect()
+    await b.connect()
+    try:
+        sid_a = (await a.client.send_command("session.create", {}))["session_id"]
+        sid_b = (await b.client.send_command("session.create", {}))["session_id"]
+        with pytest.raises(IpcError):
+            await a.subscribe(["*"])
+        with pytest.raises(IpcError):
+            await b.subscribe(["*"], scope=f"session:{sid_a}")
+        await a.subscribe(["session.*"], scope=f"session:{sid_a}")
+        await b.subscribe(["session.*"], scope=f"session:{sid_b}")
+        await a.client.send_command("session.close", {"session_id": sid_a})
+        await b.client.send_command("session.close", {"session_id": sid_b})
+        assert (await a.next_event("session.closed"))["session_id"] == sid_a
+        assert (await b.next_event("session.closed"))["session_id"] == sid_b
+        assert a.queue.empty() and b.queue.empty()
+    finally:
+        await a.close()
+        await b.close()
+
+
+async def test_run_replay_rejects_another_connections_run(running_daemon):
+    a, b = EventClient(*running_daemon), EventClient(*running_daemon)
+    await a.connect()
+    await b.connect()
+    try:
+        result = await a.client.send_command(
+            "agent.run", {"goal": "demo", "event_topics": ["run.started"]}
+        )
+        rid = result["run_id"]
+        await a.next_event("run.started")
+        with pytest.raises(IpcError):
+            await b.subscribe(["run.*"], replay_from_run=rid, scope=f"run:{rid}")
+        sid = (await a.client.send_command("session.create", {}))["session_id"]
+        with pytest.raises(IpcError):
+            await a.subscribe(["run.*"], replay_from_run=rid, scope=f"session:{sid}")
+        sub = await a.subscribe(["run.started"], replay_from_run=rid, scope=f"run:{rid}")
+        assert sub["replayed_count"] == 1
+        assert (await a.next_event("run.started"))["run_id"] == rid
+        assert b.queue.empty()
+    finally:
+        await a.close()
+        await b.close()

@@ -81,6 +81,10 @@ async def _chat_async(config:myclaudeconfig)->int:
     loop_task=asyncio.create_task(client.run_event_loop())
     session_id:str|None=None
     try:
+        created = await client.send_command(
+            "session.create", {"mode": "chat"}
+        )
+        session_id = str(created["session_id"])
         await client.send_command(
             "event.subscribe",
             {
@@ -91,13 +95,9 @@ async def _chat_async(config:myclaudeconfig)->int:
                     "llm.token",
                     "permission.*"
                 ],
-                "scope": "global",
+                "scope": f"session:{session_id}",
             },
         )
-        created = await client.send_command(
-            "session.create", {"mode": "chat"}
-        )
-        session_id = str(created["session_id"])
         print(f"[session: {session_id}]")
         while True:
             try:

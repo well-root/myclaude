@@ -129,14 +129,7 @@ class SpawnAgentTool(BaseTool):
             system_prompt_override=profile.system_prompt if profile else None,
         )
 
-        child_bus=EventBus()
-
-
-
-        async def _bridge(event: BaseModel) -> None:
-            await self._parent_bus.publish(event)
-
-        child_bus.subscribe(_bridge)
+        child_bus = EventBus(parent=self._parent_bus, session_id=self._session_id)
 
         child_registry = self._build_child_registry(child_bus, child_run_id, profile)
         child_loop = AgentLoop(
@@ -147,24 +140,9 @@ class SpawnAgentTool(BaseTool):
             session_id=self._session_id,
         )
 
-        await self._parent_bus.publish(
-            SubagentStartedEvent(
-                run_id=child_run_id,
-                parent_run_id=self._parent_run_id,
-                description=p.description,
-                ts=_now(),
-            )
-        )
-
-        child_run_path = self._runs_dir / child_run_id
-        child_run_path.mkdir(parents=True, exist_ok=True)
-
+        run = self._run_child(child_loop, child_context, child_bus, p.description)
         if p.run_in_background:
-            task: asyncio.Task[None] = asyncio.create_task(
-                self._run_background(
-                    child_loop, child_context, child_bus, child_run_path, child_run_id
-                )
-            )
+            task = asyncio.create_task(run)
             self._task_registry.register(child_run_id, task, child_context)
             return ToolResult(
                 content=(
@@ -173,24 +151,7 @@ class SpawnAgentTool(BaseTool):
                 )
             )
 
-
-
-
-
-
-        async with EventWriter(child_run_path / "events.jsonl") as writer:
-            writer.subscribe(child_bus)
-            await child_loop.run(child_context)
-
-        await self._parent_bus.publish(
-            SubagentFinishedEvent(
-                run_id=child_run_id,
-                parent_run_id=self._parent_run_id,
-                status=child_context.status,
-                ts=_now(),
-            )
-        )
-
+        await run
         if child_context.status == "success":
             return ToolResult(
                 content=child_context.result or "Subagent completed with no text output."
@@ -204,34 +165,35 @@ class SpawnAgentTool(BaseTool):
             error_type="runtime_error",
         )
 
-    # 后台任务协程：写事件文件，运行 loop，发布完成事件
-    async def _run_background(
-            self,
-            loop: AgentLoop,
-            context: ExecutionContext,
-            bus: EventBus,
-            run_path: Path,
-            run_id: str,
+    # 前台与后台子代理共享事件边界，所有事件先落入子代理日志再向上转发。
+    async def _run_child(
+        self,
+        loop: AgentLoop,
+        context: ExecutionContext,
+        bus: EventBus,
+        description: str,
     ) -> None:
-        try:
-            async with EventWriter(run_path / "events.jsonl") as writer:
-                writer.subscribe(bus)
+        run_id = context.run_id
+        path = self._runs_dir / run_id / "events.jsonl"
+        async with EventWriter(path, run_id=run_id) as writer:
+            writer.subscribe(bus)
+            await bus.publish(SubagentStartedEvent(
+                run_id=run_id, parent_run_id=self._parent_run_id,
+                description=description, ts=_now(),
+            ))
+            try:
                 await loop.run(context)
-        except asyncio.CancelledError:
-            context.mark_failure("cancelled")
-            raise
-        except Exception:
-            context.mark_failure("subagent_error")
-            raise
-        finally:
-            await self._parent_bus.publish(
-                SubagentFinishedEvent(
-                    run_id=run_id,
-                    parent_run_id=self._parent_run_id,
-                    status=context.status,
-                    ts=_now(),
-                )
-            )
+            except asyncio.CancelledError:
+                context.mark_failure("cancelled")
+                raise
+            except Exception:
+                context.mark_failure("subagent_error")
+                raise
+            finally:
+                await bus.publish(SubagentFinishedEvent(
+                    run_id=run_id, parent_run_id=self._parent_run_id,
+                    status=context.status, ts=_now(),
+                ))
 
     # 构造子 registry；基于角色配置过滤工具，深度允许时注册嵌套 SpawnAgentTool
     def _build_child_registry(

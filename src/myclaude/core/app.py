@@ -3,12 +3,10 @@ from __future__ import annotations
 import time
 import asyncio
 import datetime
-import json
 import logging
 import signal
 from typing import Any
 import sys
-import fnmatch
 from pathlib import Path
 from pydantic import BaseModel
 
@@ -32,7 +30,7 @@ from myclaude.core.bus.commands import (
     SessionCompactResult,
     PermissionRespondResult, PermissionRespondCommand,
 )
-from myclaude.core.bus.envelope import EventPushEnvelope
+from myclaude.core.bus.envelope import EventPushEnvelope, HandlerError, INVALID_PARAMS
 from myclaude.core.config import get_config, myclaudeconfig
 from myclaude.core.events.bus import EventBus
 from myclaude.core.logging_setup import setup_logging
@@ -41,7 +39,7 @@ from myclaude.core.mcp.server import McpServerManager
 from myclaude.core.runner import AgentRunner
 from myclaude.core.subagent.registry import BackgroundTaskRegistry
 
-from myclaude.core.runs import events_file, new_run_id
+from myclaude.core.runs import new_run_id, read_run_events
 from myclaude.core.session import SessionManager, SessionStore
 from myclaude.core.trace.record import TraceRecord
 from myclaude.core.trace.writer import TraceWriter
@@ -49,6 +47,7 @@ from myclaude.core.transport.ipc_broadcaster import IpcEventBroadcaster
 from myclaude.core.transport.socket_server import (
     SocketServer,
     get_connection_writer,
+    get_connection_sessions,
 )
 
 from myclaude.core.permissions.manager import PermissionManager
@@ -115,8 +114,24 @@ class coreAPP:
 
         cmd=AgentRunCommand.model_validate(params)
         session=await self.sessions.create(mode="one_shot",title=cmd.goal[:40])
-        run_id=new_run_id()
-        task=asyncio.create_task(self.sessions.seed_message(session.id,cmd.goal,run_id=run_id))
+        get_connection_sessions().add(session.id)
+        run_id = new_run_id()
+        # Register before scheduling so even an immediate run.started is scoped.
+        sub_id = None
+        if cmd.event_topics:
+            assert self.broadcaster is not None
+            writer = get_connection_writer()
+            if not writer.is_closing():
+                sub_id = self.broadcaster.subscribe(writer, cmd.event_topics, f"run:{run_id}")
+
+        async def execute() -> None:
+            try:
+                await self.sessions.seed_message(session.id, cmd.goal, run_id=run_id)
+            finally:
+                if sub_id is not None and self.broadcaster is not None:
+                    self.broadcaster.unsubscribe_id(sub_id)
+
+        task = asyncio.create_task(execute())
 
         self.running_runs.add(task)
         task.add_done_callback(self.on_run_done)
@@ -132,6 +147,7 @@ class coreAPP:
         session = await self.sessions.create(
             mode=cmd.mode, title=cmd.title
         )
+        get_connection_sessions().add(session.id)
         return SessionCreateResult(
             session_id=session.id, status=session.status
         )
@@ -173,61 +189,53 @@ class coreAPP:
         if exc is not None:
             logger.error("run task failed: %s", exc,exc_info=exc)
 
-    #注册客户端 回访接受
-    async def subscribe_handler(self,params:dict[str,Any])->EventSubscriberResult:
-        cmd=EventSubscriberCommand.model_validate(params)
-        writer=get_connection_writer()
+    def _subscription_session(self, cmd: EventSubscriberCommand) -> str | None:
+        """Validate live scope and replay together, before sending any data."""
+        assert self.sessions is not None and self.config is not None
+        if cmd.scope == "global" and self.config.allow_global_events:
+            return None
 
-        replayed_count=0
+        owned = get_connection_sessions()
+        kind, _, value = cmd.scope.partition(":")
+        replay = cmd.replay_from_run
+        if kind == "session" and value in owned:
+            if replay is None or self.sessions.owns_run(value, replay):
+                return value
+        if kind == "run" and (replay is None or replay == value):
+            for sid in owned:
+                if self.sessions.owns_run(sid, value):
+                    return sid
+        raise HandlerError(INVALID_PARAMS, "Event scope or replay not available on this connection")
+
+    async def subscribe_handler(self, params: dict[str, Any]) -> EventSubscriberResult:
+        assert self.broadcaster is not None and self.sessions is not None
+        cmd = EventSubscriberCommand.model_validate(params)
+        writer = get_connection_writer()
+        session_id = self._subscription_session(cmd)
+        replayed = 0
         if cmd.replay_from_run is not None:
-            replayed_count = await self.replay_events(cmd.replay_from_run, writer, cmd.topic)
-
-        assert self.broadcaster is not None
-
+            replayed = await self.replay_events(
+                cmd.replay_from_run, writer, cmd.topic, session_id=session_id
+            )
+        if writer.is_closing():
+            raise HandlerError(INVALID_PARAMS, "Connection closed")
+        run_id = cmd.scope[4:] if cmd.scope.startswith("run:") else None
+        if session_id is not None and not self.sessions.is_live(session_id, run_id):
+            return EventSubscriberResult(subscriber_id=None, replayed_count=replayed)
         sub_id = self.broadcaster.subscribe(writer, cmd.topic, cmd.scope)
-        return EventSubscriberResult(
-            subscriber_id=sub_id,
-            replayed_count=replayed_count,
-        )
+        return EventSubscriberResult(subscriber_id=sub_id, replayed_count=replayed)
 
-    #从event放回topic匹配
-    async def replay_events(self,
-                            run_id:str,
-                            writer:asyncio.StreamWriter,
-                            topics:list[str],
-                            )->int:
-        path=events_file(run_id)
-        if not path.exists():
-            pattern = f"*/runs/{run_id}/events.jsonl"
-            for candidate in Path(
-                    "~/.myclaude/sessions"
-            ).expanduser().glob(pattern):
-                path = candidate
-                break
-        if not path.exists():
-            return 0
-
+    async def replay_events(
+        self, run_id: str, writer: asyncio.StreamWriter, topics: list[str],
+        *, session_id: str | None = None,
+    ) -> int:
         count = 0
-        for line in path.read_text(
-                encoding="utf-8"
-        ).splitlines():
-            if not line:
+        for event in read_run_events(run_id, session_id=session_id):
+            if not IpcEventBroadcaster.matches_topic(event["type"], topics):
                 continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-
-            event_type: str = event.get("type", "")
-            if not any(
-                    fnmatch.fnmatch(event_type, p) for p in topics
-            ):
-                continue
-
             envelope = EventPushEnvelope(event=event)
             writer.write(envelope.model_dump_json().encode() + b"\n")
             count += 1
-
         if count:
             await writer.drain()
         return count
@@ -241,9 +249,10 @@ class coreAPP:
             "permission.respond received tool_use_id=%s decision=%s",
             cmd.tool_use_id, cmd.decision,
         )
-        if self.permission_manager is None:
-            logger.error("permission.respond: PermissionManager not initialized")
-            return PermissionRespondResult()
+        assert self.permission_manager is not None
+        request = self.permission_manager.pending.get(cmd.tool_use_id)
+        if request is None or request.session_id not in get_connection_sessions():
+            raise HandlerError(INVALID_PARAMS, "No pending approval on this connection")
         self.permission_manager.respond(cmd.tool_use_id, cmd.decision)
         return PermissionRespondResult()
 
@@ -312,6 +321,7 @@ class coreAPP:
         )
 
         server = SocketServer(self.config.host, self.config.port,self.broadcaster,trace=self.trace)
+        server.on_session_disconnect = self.permission_manager.cancel_session
         server.register("core.ping", self._handle_line)
         server.register("agent.run", self.agent_run_handler)
 

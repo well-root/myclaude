@@ -1,20 +1,54 @@
-#广播中心
-from collections.abc import Awaitable,Callable
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
 
 from pydantic import BaseModel
 
-type EventHandler=Callable[[BaseModel],Awaitable[None]]
+logger = logging.getLogger(__name__)
+type EventHandler = Callable[[BaseModel], Awaitable[None]]
 
-class EventBus(BaseModel):
-    def __init__(self)->None:
-        self._subscribers:list[EventHandler]=[]
 
-        #注册一个事务处理的函数  注册到 _subscribers 列表里的那些 handle 方法所绑定的对象
+class PermissionDeliveryError(Exception):
+    """No approving client received this request."""
+
+
+class EventBus:
+    """Deliver locally in registration order, then forward once to the parent."""
+
+    def __init__(self, *, parent: EventBus | None = None, session_id: str = "") -> None:
+        self._parent = parent
+        self._session_id = session_id
+        self._subscribers: list[EventHandler] = []
+
+    @property
+    def subscriber_count(self) -> int:
+        return len(self._subscribers)
 
     def subscribe(self, handler: EventHandler) -> None:
-        self._subscribers.append(handler)
+        if handler not in self._subscribers:
+            self._subscribers.append(handler)
 
-        # 按注册顺序依次调用所有订阅者
+    def unsubscribe(self, handler: EventHandler) -> None:
+        if handler in self._subscribers:
+            self._subscribers.remove(handler)
+
     async def publish(self, event: BaseModel) -> None:
-        for handler in self._subscribers:
-            await handler(event)
+        if self._session_id and getattr(event, "session_id", None) == "":
+            event = event.model_copy(update={"session_id": self._session_id})
+
+        for handler in tuple(self._subscribers):
+            try:
+                await handler(event)
+            except PermissionDeliveryError:
+                raise
+            except Exception as exc:
+                logger.error(
+                    "Observer %s failed for %s run_id=%s error=%s",
+                    getattr(handler, "__qualname__", type(handler).__name__),
+                    getattr(event, "type", type(event).__name__),
+                    getattr(event, "run_id", None),
+                    type(exc).__name__,
+                )
+        if self._parent is not None:
+            await self._parent.publish(event)

@@ -32,6 +32,7 @@ type CommandHandler=Callable[[dict[str, Any]], Awaitable [Any]]
 
 _MAX_LINE_BYTES = 64 * 1024 * 1024  # 64MB per frame
 writer_var: ContextVar[asyncio.StreamWriter] = ContextVar("writer_var")
+_session_ids: ContextVar[set[str]] = ContextVar("connection_sessions")
 
 def _now()->str:
     return datetime.datetime.now(datetime.UTC).isoformat()
@@ -39,6 +40,11 @@ def _now()->str:
 
 def get_connection_writer() -> asyncio.StreamWriter:
     return writer_var.get()
+
+
+def get_connection_sessions() -> set[str]:
+    """RPC tasks on the same socket inherit the same set, never another socket's."""
+    return _session_ids.get()
 
 #定义网络层的内容
 class SocketServer:
@@ -48,6 +54,7 @@ class SocketServer:
         self._handlers:dict[str,CommandHandler]={}
         self._server: asyncio.AbstractServer | None = None
         self.broadcaster = broadcaster
+        self.on_session_disconnect: Callable[[str], None] | None = None
         self.active_writers:set[asyncio.StreamWriter] = set()
         self.task:set[asyncio.Task[None]] = set()
         self.trace=trace
@@ -97,17 +104,23 @@ class SocketServer:
         peer=writer.get_extra_info("peername","<unknown>")
         logger.debug(f"client connected {peer}")
         self.active_writers.add(writer)
+        token = _session_ids.set(set())
 
         try:
             await self._read_loop(reader,writer)
 
             #最后都要关闭
         finally:
+            owned_sessions = get_connection_sessions()
+            _session_ids.reset(token)
             self.active_writers.discard(writer)
 
             if self.broadcaster is not None:
                 self.broadcaster.unsubscribe(writer)
             writer.close()
+            if self.on_session_disconnect is not None:
+                for sid in owned_sessions:
+                    self.on_session_disconnect(sid)
             try:
                 await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
 

@@ -51,6 +51,7 @@ class SessionManager:
         self._provider = provider
         self._provider_factory = provider_factory
         self._sessions: dict[str, Session] = {}
+        self._active_runs: dict[str, str] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._skill_loader = SkillLoader()
 
@@ -110,6 +111,7 @@ class SessionManager:
                     tool_whitelist = skill.allowed_tools or None
                     await self._bus.publish(
                         SkillInvokedEvent(
+                            session_id=sid,
                             skill_name=skill_name,
                             arguments=arguments,
                             run_id=run_id,
@@ -133,14 +135,18 @@ class SessionManager:
             self._store.write_meta(session)
 
             runner = self._runner_factory()
-            await runner.run_and_capture(
-                goal,
-                run_id=run_id,
-                session=session,
-                store=self._store,
-                system_prompt_override=system_prompt_override,
-                tool_whitelist=tool_whitelist,
-            )
+            self._active_runs[sid] = run_id
+            try:
+                await runner.run_and_capture(
+                    goal,
+                    run_id=run_id,
+                    session=session,
+                    store=self._store,
+                    system_prompt_override=system_prompt_override,
+                    tool_whitelist=tool_whitelist,
+                )
+            finally:
+                self._active_runs.pop(sid, None)
 
             session.updated_at = _now()
             if session.mode == "one_shot":
@@ -238,6 +244,15 @@ class SessionManager:
     async def get_history(self, sid: str) -> list[dict[str, Any]]:
         self._get_session(sid)
         return self._store.read_messages(sid)
+
+    def owns_run(self, sid: str, run_id: str) -> bool:
+        session = self._sessions.get(sid)
+        return session is not None and run_id in session.run_ids
+
+    def is_live(self, sid: str, run_id: str | None = None) -> bool:
+        if run_id is not None:
+            return self._active_runs.get(sid) == run_id
+        return self._get_session(sid).status != "closed"
 
     #去session 不存在的话抛出结构化异常
     def _get_session(self, sid: str) -> Session:

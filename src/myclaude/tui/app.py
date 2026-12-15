@@ -17,6 +17,7 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Label, Static, TextArea
 
+from myclaude.core.runs import read_run_events
 from myclaude.core.skills.loader import SkillLoader
 from myclaude.core.transport.socket_client import (
     IpcError,
@@ -1016,6 +1017,14 @@ class MyClaudeTuiApp(App[None]):
             client.on_event(on_event)
 
             try:
+                if self._replay_run_id is not None:
+                    for event in read_run_events(self._replay_run_id):
+                        await on_event(event)
+                    self._replay_run_id = None
+                created = await client.send_command(
+                    "session.create", {"mode": "chat"}
+                )
+                self._session_id = str(created["session_id"])
                 params: dict[str, Any] = {
                     "topic": [
                         "session.*",
@@ -1030,21 +1039,10 @@ class MyClaudeTuiApp(App[None]):
                         "subagent.*",
                         "skill.*",
                     ],
-                    "scope": "global",
+                    "scope": f"session:{self._session_id}",
                 }
-                if self._replay_run_id is not None:
-                    params["replay_from_run"] = (
-                        self._replay_run_id
-                    )
-                # 先订阅，再创建 session
                 await client.send_command(
                     "event.subscribe", params
-                )
-                created = await client.send_command(
-                    "session.create", {"mode": "chat"}
-                )
-                self._session_id = str(
-                    created["session_id"]
                 )
                 prompt = self._prompt()
                 if prompt is not None:

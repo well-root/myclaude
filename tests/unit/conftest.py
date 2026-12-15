@@ -44,6 +44,7 @@ async def _wait_for_port(
 @pytest_asyncio.fixture
 async def running_daemon(
     free_port: int,
+    request: pytest.FixtureRequest,
 ) -> AsyncIterator[tuple[str, int]]:
     host = "127.0.0.1"
     env = os.environ.copy()
@@ -51,6 +52,9 @@ async def running_daemon(
     env["MYCLAUDE_PORT"] = str(free_port)
     env["MYCLAUDE_LOG_FILE"] = ""
     env["MYCLAUDE_LOG_LEVEL"] = "WARNING"
+    env["MYCLAUDE_ALLOW_GLOBAL_EVENTS"] = (
+        "1" if getattr(request, "param", None) == "monitor" else "0"
+    )
 
     # 把 daemon 的 stderr 落到文件：启动失败时能直接看到原因
     log_path = Path("daemon-test.log")
