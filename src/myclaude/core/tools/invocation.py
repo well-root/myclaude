@@ -1,7 +1,8 @@
-#这个是用来 调用工具的 如果工具错误 统一都会报错为toolresult 但是永远不会抛异常
+"""校验参数、审批并执行工具，将执行错误转换为 ToolResult。"""
 
 from __future__ import annotations
 import asyncio
+import logging
 import time
 from datetime import datetime,UTC
 from typing import TYPE_CHECKING,Any
@@ -23,16 +24,30 @@ from myclaude.core.tools.errors import RateLimitedError
 
 if TYPE_CHECKING:
     from myclaude.core.permissions.manager import PermissionManager
+
+logger = logging.getLogger(__name__)
 _DEFAULT_TIMEOUT: float = 120.0
-_MAX_RETRIES: int = 2
 _RETRY_BASE_S: float = 2.0  # 退避基数；测试里 monkeypatch 为 0
-_RETRYABLE: frozenset[str] = frozenset({"runtime_error", "rate_limited"})
+_RETRYABLE = frozenset({"transient_error", "rate_limited"})
 
 
 def _now()->str:
     return datetime.now(UTC).isoformat()
 
-#若有toolcallfailedenvent 就返回对应的toolresult
+
+async def _publish_outcome(
+    bus: EventBus, event: ToolCallFinishedEvent | ToolCallFailedEvent
+) -> None:
+    # 工具已有确定结果。通知失败不能改变结果或触发工具重试。
+    try:
+        await bus.publish(event)
+    except Exception as exc:
+        logger.error(
+            "Failed to deliver %s run_id=%s tool_use_id=%s error=%s",
+            event.type, event.run_id, event.tool_use_id, type(exc).__name__,
+        )
+
+
 async def _fail(
         bus: EventBus,
         run_id:str,
@@ -41,9 +56,10 @@ async def _fail(
         error_message:str,
         elapsed_ms:int,
         *,
-        attempt=1,
+        attempt: int = 1,
 )->ToolResult:
-    await bus.publish(
+    await _publish_outcome(
+        bus,
         ToolCallFailedEvent(
             run_id=run_id,
             tool_use_id=tool_call.id,
@@ -51,6 +67,7 @@ async def _fail(
             error_type=error_type,
             error_msg=error_message,
             elapsed_ms=elapsed_ms,
+            attempt=attempt,
             ts=_now(),
         )
     )
@@ -140,70 +157,46 @@ async def invoke_tool(
                 elapsed(),
             )
 
-    # 第三道关：真正执行工具，失败分类 + 指数退避重试
-    for attempt in range(1, _MAX_RETRIES + 2):
-        error_type: str | None = None
-        error_message: str | None = None
-
+    # 只有工具调用本身参与重试。客户端收到最终事件后会关闭工具卡片。
+    attempt = 1
+    while True:
         try:
             result = await asyncio.wait_for(
                 tool.invoke(dict(tool_call.input)), timeout=timeout
             )
-            ms = elapsed()
-
-            if result.is_error:
-                error_type = result.error_type or "runtime_error"
-                error_message = result.content
-            else:
-                await bus.publish(
-                    ToolCallFinishedEvent(
-                        run_id=run_id,
-                        tool_use_id=tool_call.id,
-                        tool_name=tool_call.name,
-                        elapsed_ms=ms,
-                        output=result.content,
-                        ts=_now(),
-                    )
-                )
-                return result
-
         except RateLimitedError as exc:
-            error_type = "rate_limited"
-            error_message = str(exc)
+            result = ToolResult(str(exc), is_error=True, error_type="rate_limited")
+        except BlockingIOError as exc:
+            result = ToolResult(str(exc), is_error=True, error_type="transient_error")
         except TimeoutError:
-            return await _fail(
-                bus, run_id, tool_call,
-                "timeout", f"tool timed out after {timeout}s", elapsed(),
-                attempt=attempt,
+            result = ToolResult(
+                f"tool timed out after {timeout}s", is_error=True, error_type="timeout"
             )
         except Exception as exc:
-            error_type = "runtime_error"
-            error_message = str(exc)
+            result = ToolResult(str(exc), is_error=True, error_type="runtime_error")
 
-        assert error_type is not None and error_message is not None
-        ms = elapsed()
+        if not result.is_error:
+            break
 
-        if error_type in _RETRYABLE and attempt <= _MAX_RETRIES:
-            await bus.publish(
-                ToolCallFailedEvent(
-                    run_id=run_id,
-                    tool_use_id=tool_call.id,
-                    tool_name=tool_call.name,
-                    error_type=error_type,
-                    error_msg=error_message,
-                    elapsed_ms=ms,
-                    attempt=attempt,
-                    ts=_now(),
-                )
+        error_type = result.error_type or "runtime_error"
+        if error_type not in _RETRYABLE or attempt > tool.max_retries:
+            return await _fail(
+                bus, run_id, tool_call, error_type, result.content, elapsed(),
+                attempt=attempt,
             )
-            await asyncio.sleep(_RETRY_BASE_S * (2 ** (attempt - 1)))
-            continue
 
-        return await _fail(
-            bus, run_id, tool_call,
-            error_type, error_message, ms,
-            attempt=attempt,
-        )
+        await asyncio.sleep(_RETRY_BASE_S * 2 ** (attempt - 1))
+        attempt += 1
 
-    # 理论上不可达，保持返回值完整
-    return ToolResult(content="internal error", is_error=True, error_type="runtime_error")
+    await _publish_outcome(
+        bus,
+        ToolCallFinishedEvent(
+            run_id=run_id,
+            tool_use_id=tool_call.id,
+            tool_name=tool_call.name,
+            elapsed_ms=elapsed(),
+            output=result.content,
+            ts=_now(),
+        ),
+    )
+    return result

@@ -15,6 +15,8 @@ class BaseTool(ABC):
     name:str
     description:str
     input_schema:dict[str, str]
+    # 只有可以安全重复执行的工具才显式开启重试。
+    max_retries: ClassVar[int] = 0
     #可选的参数模型 设置后调用
     params_model:ClassVar[type[BaseModel] |None]=None
 

@@ -6,6 +6,7 @@ _MAX_BYTES=512*1024 #512kb
 
 class ReadFileTool(BaseTool):
     name="read_file"
+    max_retries = 2
     description = (
         "Read the text content of a file. "
         "Path must be relative to the current working directory. "

@@ -8,6 +8,7 @@ from myclaude.core.tools.base import BaseTool, ToolResult
 
 class TaskGetTool(BaseTool):
     name = "task_get"
+    max_retries = 2
     description = (
         "Get full details of a task by its integer ID. "
         "Returns the task as JSON."

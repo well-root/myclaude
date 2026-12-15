@@ -27,6 +27,9 @@ class FakeProvider:
         tool_schemas: list[dict[str, object]],
         bus: EventBus,
         run_id: str,
+        *,
+        step: int = 0,
+        system: str | None = None,
     ) -> LLMResponse:
         self.calls += 1
         if self.calls == 1:

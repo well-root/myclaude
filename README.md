@@ -293,6 +293,12 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 
 ---
 
+## 工具重试规则
+
+- 每次 `invoke_tool()` 默认只执行一次。Shell、文件写入、任务修改、笔记、子代理和 MCP 工具均不自动重试。
+- `read_file`、`list_dir`、`task_get`、`task_list` 在工具类中声明 `max_retries = 2`。仅遇到临时阻塞（`BlockingIOError` 或 `transient_error`）或限流（`RateLimitedError` 或 `rate_limited`）时，分别等待 2 秒和 4 秒后重试。超时、拒绝授权、参数错误和普通运行错误直接返回。
+- 同一次调用只发送一个最终成功或失败事件。失败事件的 `attempt` 从 1 开始计数。结果通知失败会记入日志，保留工具的执行结果，不再调用工具。
+
 ## 🔐 权限模型
 
 | 工具 | 默认策略 |
@@ -368,7 +374,7 @@ uv run pytest tests/unit -q
 uv run python scripts/s1_selftest.py
 ```
 
-- `tests/unit` 覆盖传输层、IPC 广播、任务管理、内置工具、追踪、stdout 渲染与 TUI 渲染，共 11 个文件。
+- `tests/unit` 覆盖传输层、IPC 广播、任务管理、内置工具、追踪、stdout 渲染与 TUI 渲染。工具重试与结果通知的回归测试在 `tests/unit/test_tool_retry.py`。
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
 
