@@ -19,6 +19,7 @@ from textual.widgets import Label, Static, TextArea
 
 from myclaude.core.runs import read_run_events
 from myclaude.core.skills.loader import SkillLoader
+from myclaude.core.workspace import Workspace
 from myclaude.core.transport.socket_client import (
     IpcError,
     SocketClient,
@@ -589,6 +590,7 @@ class MyClaudeTuiApp(App[None]):
         self._host = host
         self._port = port
         self._replay_run_id = replay_run_id
+        self._workspace = Workspace()
         self._client: SocketClient | None = None
         self._current_llm: LLMStreamBlock | None = None
         self._pending_tool_blocks: dict[
@@ -631,7 +633,7 @@ class MyClaudeTuiApp(App[None]):
     def _build_slash_items(self) -> list[tuple[str, str]]:
         items: list[tuple[str, str]] = [("compact", "compress context window")]
         try:
-            loader = SkillLoader()
+            loader = SkillLoader(self._workspace)
             for skill in loader.list_all_skills():
                 desc = skill.description.splitlines()[0] if skill.description else ""
                 if len(desc) > 60:
@@ -1021,8 +1023,8 @@ class MyClaudeTuiApp(App[None]):
                     for event in read_run_events(self._replay_run_id):
                         await on_event(event)
                     self._replay_run_id = None
-                created = await client.send_command(
-                    "session.create", {"mode": "chat"}
+                created = await client.send_workspace_command(
+                    "session.create", {"mode": "chat"}, self._workspace
                 )
                 self._session_id = str(created["session_id"])
                 params: dict[str, Any] = {

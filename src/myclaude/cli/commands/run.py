@@ -117,7 +117,7 @@ async def _run_via_daemon(goal: str, config: myclaudeconfig) -> int:
 
     try:
         # Core 在调度任务前为当前连接登记本次 run 的订阅。
-        result = await client.send_command(
+        result = await client.send_workspace_command(
             "agent.run", {"goal": goal, "event_topics": _TOPICS}
         )
         run_id = result["run_id"]

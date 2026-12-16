@@ -2,6 +2,7 @@ from __future__ import annotations
 import tomllib#符合toml的规范
 from dataclasses import dataclass,field
 from pathlib import Path
+from myclaude.core.workspace import Workspace
 
 @dataclass
 class AgentProfile:
@@ -14,7 +15,13 @@ class AgentProfile:
     #寻找响应的角色配置
 class AgentProfileLoader:
     _BUILTIN_DIR = Path(__file__).parent / "builtin"
+
+    def __init__(self, workspace: Workspace | None = None) -> None:
+        self._workspace = workspace or Workspace()
+
     def load(self,name:str)->AgentProfile|None:
+        if not name or name in (".", "..") or any(c in name for c in "/\\:"):
+            return None
         for path in self._search_paths(name):
             if path.is_file():
                 try:
@@ -29,7 +36,7 @@ class AgentProfileLoader:
     def _search_paths(self, name: str) -> list[Path]:
         builtin = self._BUILTIN_DIR / f"{name}.toml"
         global_ = Path("~/.myclaude/agents").expanduser() / f"{name}.toml"
-        local = Path(".myclaude/agents") / f"{name}.toml"
+        local = self._workspace.resolve_path(Path(".myclaude/agents") / f"{name}.toml")
         return [local, global_, builtin]
 
     def _parse(self,path:Path,name:str)->AgentProfile:

@@ -12,15 +12,18 @@ class PongResult(BaseModel):
     server_version:str
     uptime_ms:int
     received_at:str
+    supports_workspace: bool = True
 
 class AgentRunCommand(BaseModel):
     type:Literal["agent.run"]="agent.run"
     goal:str
+    workspace_root: str | None = None
     event_topics: list[str] | None = None
 
 
 class AgentRunResult(BaseModel):
     run_id:str
+    workspace_root: str
 
 class EventSubscriberCommand(BaseModel):
     type:Literal["event.subscribe"]="event.subscribe"
@@ -36,11 +39,13 @@ class SessionCreateCommand(BaseModel):
     type: Literal["session.create"] = "session.create"
     mode: SessionMode = "chat"
     title: str = ""
+    workspace_root: str | None = None
 
 
 class SessionCreateResult(BaseModel):
     session_id: str
     status: SessionStatus
+    workspace_root: str
 
 
 class SessionSendMessageCommand(BaseModel):

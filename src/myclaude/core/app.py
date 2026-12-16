@@ -40,7 +40,8 @@ from myclaude.core.runner import AgentRunner
 from myclaude.core.subagent.registry import BackgroundTaskRegistry
 
 from myclaude.core.runs import new_run_id, read_run_events
-from myclaude.core.session import SessionManager, SessionStore
+from myclaude.core.session import Session, SessionManager, SessionMode, SessionStore
+from myclaude.core.workspace import WorkspaceRoots
 from myclaude.core.trace.record import TraceRecord
 from myclaude.core.trace.writer import TraceWriter
 from myclaude.core.transport.ipc_broadcaster import IpcEventBroadcaster
@@ -71,6 +72,7 @@ class coreAPP:
         self.permission_manager:PermissionManager|None=None
         self.mcp_manager:McpServerManager|None=None
         self.task_registry:BackgroundTaskRegistry=BackgroundTaskRegistry()
+        self.workspace_roots = WorkspaceRoots()
 
 
     #处理core.ping返回版本
@@ -108,13 +110,29 @@ class coreAPP:
 
 
 
+    async def _create_session(
+        self, mode: SessionMode, title: str, workspace_root: str | None
+    ) -> Session:
+        assert self.sessions is not None
+        try:
+            workspace = self.workspace_roots.select(workspace_root)
+            session = await self.sessions.create(mode, title, workspace=workspace)
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise HandlerError(INVALID_PARAMS, f"Invalid workspace: {exc}") from exc
+        get_connection_sessions().add(session.id)
+        return session
+
+    @staticmethod
+    def _require_session(session_id: str) -> None:
+        if session_id not in get_connection_sessions():
+            raise HandlerError(INVALID_PARAMS, "Unknown session on this connection")
+
     async def agent_run_handler(self,params:dict[str,Any])->AgentRunResult:
         assert self.config is not None
         assert self.sessions is not None
 
         cmd=AgentRunCommand.model_validate(params)
-        session=await self.sessions.create(mode="one_shot",title=cmd.goal[:40])
-        get_connection_sessions().add(session.id)
+        session = await self._create_session("one_shot", cmd.goal[:40], cmd.workspace_root)
         run_id = new_run_id()
         # Register before scheduling so even an immediate run.started is scoped.
         sub_id = None
@@ -135,7 +153,7 @@ class coreAPP:
 
         self.running_runs.add(task)
         task.add_done_callback(self.on_run_done)
-        return AgentRunResult(run_id=run_id)
+        return AgentRunResult(run_id=run_id, workspace_root=str(session.workspace.root))
 
         # 创建 chat / one_shot session
 
@@ -144,12 +162,9 @@ class coreAPP:
     ) -> SessionCreateResult:
         assert self.sessions is not None
         cmd = SessionCreateCommand.model_validate(params)
-        session = await self.sessions.create(
-            mode=cmd.mode, title=cmd.title
-        )
-        get_connection_sessions().add(session.id)
+        session = await self._create_session(cmd.mode, cmd.title, cmd.workspace_root)
         return SessionCreateResult(
-            session_id=session.id, status=session.status
+            session_id=session.id, status=session.status, workspace_root=str(session.workspace.root)
         )
 
     # 向 session 发送消息，等这一轮 run 完成才返回
@@ -158,6 +173,7 @@ class coreAPP:
     ) -> SessionSendMessageResult:
         assert self.sessions is not None
         cmd = SessionSendMessageCommand.model_validate(params)
+        self._require_session(cmd.session_id)
         run_id = await self.sessions.seed_message(cmd.session_id, cmd.content)
         return SessionSendMessageResult(run_id=run_id)
 
@@ -167,6 +183,7 @@ class coreAPP:
     ) -> SessionGetHistoryResult:
         assert self.sessions is not None
         cmd = SessionGetHistoryCommand.model_validate(params)
+        self._require_session(cmd.session_id)
         messages = await self.sessions.get_history(cmd.session_id)
         return SessionGetHistoryResult(messages=messages)
 
@@ -176,6 +193,7 @@ class coreAPP:
     ) -> SessionCloseResult:
         assert self.sessions is not None
         cmd = SessionCloseCommand.model_validate(params)
+        self._require_session(cmd.session_id)
         await self.sessions.close(cmd.session_id)
         return SessionCloseResult(status="closed")
 
@@ -262,6 +280,7 @@ class coreAPP:
     ) -> SessionCompactResult:
         assert self.sessions is not None
         cmd = SessionCompactCommand.model_validate(params)
+        self._require_session(cmd.session_id)
         result = await self.sessions.compact(cmd.session_id, cmd.focus)
         return result  # type: ignore[no-any-return]
 
@@ -315,8 +334,8 @@ class coreAPP:
             ),
             bus=self.bus,
             # 只有真正执行 /compact 时才创建 provider，避免无 API key 时 daemon 启动失败
-            provider_factory=lambda: AnthropicProvider(
-                self.config.llm.default_model
+            provider_factory=lambda session: AnthropicProvider(
+                (session.config or self.config).llm.default_model
             ),
         )
 

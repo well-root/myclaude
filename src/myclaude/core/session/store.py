@@ -10,6 +10,7 @@ from myclaude.core.compact.budget import (
     TOOL_RESULT_LIMIT,
     truncate_tool_results,
 )
+from myclaude.core.config import CompactionConfig
 from myclaude.core.session.model import Session
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,9 @@ class SessionStore:
                 run_id=run_id,
             )
 
-    def read_messages(self, sid: str) -> list[dict[str, Any]]:
+    def read_messages(
+        self, sid: str, *, compaction: CompactionConfig | None = None
+    ) -> list[dict[str, Any]]:
         path = self.session_dir(sid) / "thread.jsonl"
         if not path.exists():
             return []
@@ -110,8 +113,8 @@ class SessionStore:
         messages = self._trim_orphan_tool_use(messages)
         return truncate_tool_results(
             messages,
-            limit=self.tool_result_limit,
-            keep=self.tool_result_keep,
+            limit=compaction.tool_result_limit if compaction else self.tool_result_limit,
+            keep=compaction.tool_result_keep if compaction else self.tool_result_keep,
         )
     #写入操作
     def write_meta(self,session:Session)->None:

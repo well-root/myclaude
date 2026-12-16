@@ -25,13 +25,11 @@ from myclaude.core.tools.builtin.task_list import TaskListTool
 from myclaude.core.tools.builtin.task_update import TaskUpdateTool
 from myclaude.core.tools.builtin.write_file import WriteFileTool
 from myclaude.core.tools.registry import ToolRegistry
+from myclaude.core.workspace import Workspace
 
 if TYPE_CHECKING:
     from myclaude.core.llm.base import LLMProvider
     from myclaude.core.permissions.manager import PermissionManager
-
-_profile_loader = AgentProfileLoader()
-
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -92,7 +90,9 @@ class SpawnAgentTool(BaseTool):
             runs_dir:Path,
             session_id:str,
             depth:int=0,
+            workspace: Workspace | None = None,
     )->None:
+        self._workspace = workspace or Workspace()
         self._provider = provider
         self._parent_bus = parent_bus
         self._parent_run_id = parent_run_id
@@ -119,7 +119,7 @@ class SpawnAgentTool(BaseTool):
 
         profile:AgentProfile|None=None
         if p.subagent_type:
-            profile=_profile_loader.load(p.subagent_type)
+            profile = AgentProfileLoader(self._workspace).load(p.subagent_type)
 
         child_run_id=new_run_id()
         child_context=ExecutionContext(
@@ -143,7 +143,7 @@ class SpawnAgentTool(BaseTool):
         run = self._run_child(child_loop, child_context, child_bus, p.description)
         if p.run_in_background:
             task = asyncio.create_task(run)
-            self._task_registry.register(child_run_id, task, child_context)
+            self._task_registry.register(child_run_id, task, child_context, session_id=self._session_id)
             return ToolResult(
                 content=(
                     f"Subagent started in background. run_id={child_run_id}. "
@@ -212,7 +212,8 @@ class SpawnAgentTool(BaseTool):
             return allowed is None or name in allowed
 
         registry = ToolRegistry()
-        for t in [ReadFileTool(), BashTool(), WriteFileTool(), ListDirTool()]:
+        for tool_type in (ReadFileTool, BashTool, WriteFileTool, ListDirTool):
+            t = tool_type(self._workspace)
             if _allowed(t.name):
                 registry.register(t)
 
@@ -237,11 +238,12 @@ class SpawnAgentTool(BaseTool):
                 runs_dir=self._runs_dir,
                 session_id=self._session_id,
                 depth=self._depth + 1,
+                workspace=self._workspace,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)
             if _allowed("agent_result"):
-                registry.register(AgentResultTool(self._task_registry))
+                registry.register(AgentResultTool(self._task_registry, session_id=self._session_id))
 
         return registry
 
@@ -268,13 +270,14 @@ class AgentResultTool(BaseTool):
     params_model = AgentResultParams
 
     # 初始化，持有共享的后台任务注册表
-    def __init__(self, task_registry: BackgroundTaskRegistry) -> None:
+    def __init__(self, task_registry: BackgroundTaskRegistry, *, session_id: str = "") -> None:
         self._task_registry = task_registry
+        self._session_id = session_id
 
     # 查询指定 run_id 的后台任务状态，返回结果或错误
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         p = AgentResultParams.model_validate(params)
-        entry = self._task_registry.get(p.run_id)
+        entry = self._task_registry.get(p.run_id, session_id=self._session_id)
         if entry is None:
             return ToolResult(
                 content=f"Unknown run_id: {p.run_id}. Only background subagents can be queried.",

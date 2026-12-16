@@ -1,9 +1,8 @@
 from __future__ import annotations
-from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from myclaude.core.tools.base import BaseTool,ToolResult
+from myclaude.core.tools.base import ToolResult, WorkspaceTool
 
 MAX_BYTES=1*1024*1024 #1mb
 
@@ -12,7 +11,7 @@ class WriteFileParams(BaseModel):
     path: str
     content: str
 
-class WriteFileTool(BaseTool):
+class WriteFileTool(WorkspaceTool):
     params_model = WriteFileParams
     name = "write_file"
     description = (
@@ -45,10 +44,7 @@ class WriteFileTool(BaseTool):
         path_str=p.path
         content=p.content
 
-        if ".." in Path(path_str).parts:
-            raise PermissionError(
-                f"path traversal not allowed: {path_str}"
-            )
+        path = self.workspace.resolve_path(path_str)
 
         encoded = content.encode("utf-8")
         if len(encoded) > MAX_BYTES:
@@ -61,7 +57,6 @@ class WriteFileTool(BaseTool):
                 error_type="runtime_error",
             )
 
-        path = Path(path_str)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 

@@ -16,10 +16,12 @@ from myclaude.core.bus.events import (
     SkillInvokedEvent,
 )
 from myclaude.core.events.bus import EventBus
+from myclaude.core.config import get_workspace_config
 from myclaude.core.runs import new_run_id
 from myclaude.core.session.model import Session, SessionMode
 from myclaude.core.session.store import SessionStore
 from myclaude.core.skills.loader import SkillLoader
+from myclaude.core.workspace import Workspace
 
 if TYPE_CHECKING:
     from myclaude.core.llm.base import LLMProvider
@@ -43,7 +45,7 @@ class SessionManager:
         bus: EventBus,
         *,
         provider: LLMProvider | None = None,
-        provider_factory: Callable[[], LLMProvider] | None = None,
+        provider_factory: Callable[[Session], LLMProvider] | None = None,
     ) -> None:
         self._store = store
         self._runner_factory = runner_factory
@@ -53,10 +55,11 @@ class SessionManager:
         self._sessions: dict[str, Session] = {}
         self._active_runs: dict[str, str] = {}
         self._locks: dict[str, asyncio.Lock] = {}
-        self._skill_loader = SkillLoader()
 
 #创建session 然后写入josn
-    async def create(self,mode:SessionMode,title:str="")->Session:
+    async def create(
+        self, mode: SessionMode, title: str = "", *, workspace: Workspace | None = None
+    ) -> Session:
         sid = f"sess-{uuid.uuid4().hex[:12]}"
         ts = _now()
         session = Session(
@@ -67,6 +70,8 @@ class SessionManager:
             created_at=ts,
             updated_at=ts,
             run_ids=[],
+            workspace=workspace or Workspace(),
+            config=get_workspace_config(workspace) if workspace is not None else None,
         )
 
         self._locks[sid] = asyncio.Lock()
@@ -103,9 +108,10 @@ class SessionManager:
                 parts = content[1:].split(None, 1)
                 skill_name = parts[0] if parts else ""
                 arguments = parts[1] if len(parts) > 1 else ""
-                skill = self._skill_loader.resolve(skill_name)
+                loader = SkillLoader(session.workspace)
+                skill = loader.resolve(skill_name)
                 if skill is not None:
-                    system_prompt_override = self._skill_loader.render_prompt(
+                    system_prompt_override = loader.render_prompt(
                         skill, arguments
                     )
                     tool_whitelist = skill.allowed_tools or None
@@ -183,7 +189,7 @@ class SessionManager:
 
     # 手动压缩指定 session 的 thread，将摘要持久化写入 thread.jsonl
     async def compact(self, sid: str, focus: str = "") -> Any:
-        self._get_session(sid)
+        session = self._get_session(sid)
         lock = self._locks[sid]
         if lock.locked():
             raise HandlerError(SESSION_BUSY, "session busy")
@@ -191,7 +197,7 @@ class SessionManager:
         provider = self._provider
         if provider is None and self._provider_factory is not None:
             try:
-                provider = self._provider_factory()
+                provider = self._provider_factory(session)
             except (Exception, SystemExit) as exc:
                 raise HandlerError(
                     COMPACT_PROVIDER_MISSING,
@@ -207,7 +213,7 @@ class SessionManager:
             from myclaude.core.bus.commands import SessionCompactResult
             from myclaude.core.compact.compactor import Compactor
 
-            messages = self._store.read_messages(sid)
+            messages = await self.get_history(sid)
             compactor = Compactor(
                 self._bus,
                 self._store.session_dir(sid),
@@ -242,8 +248,8 @@ class SessionManager:
 
     #读取历史
     async def get_history(self, sid: str) -> list[dict[str, Any]]:
-        self._get_session(sid)
-        return self._store.read_messages(sid)
+        config = self._get_session(sid).config
+        return self._store.read_messages(sid, compaction=config.compaction if config else None)
 
     def owns_run(self, sid: str, run_id: str) -> bool:
         session = self._sessions.get(sid)

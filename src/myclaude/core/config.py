@@ -7,6 +7,8 @@ import tomllib
 from dataclasses import dataclass,field
 from typing import Any
 
+from myclaude.core.workspace import Workspace
+
 _DEFAULT_TRACE_FILE = "~/.myclaude/traces/daemon.jsonl"
 _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_PORT = 7437
@@ -84,9 +86,22 @@ class myclaudeconfig:
 
 #默认值 → TOML → .env → 系统环境变量
 def get_config()->myclaudeconfig:
-    config=myclaudeconfig()
     # .env 必须在读取 MYCLAUDE_CONFIG 之前加载，以便 .env 中的 MYCLAUDE_CONFIG 能影响 TOML 路径
     load_dotenv(".env",override=False)
+    return _read_config(Workspace())
+
+
+def get_workspace_config(workspace: Workspace) -> myclaudeconfig:
+    """Load a session snapshot without altering the daemon's environment."""
+    try:
+        return _read_config(workspace)
+    except SystemExit as exc:
+        # 命令行的配置错误可以退出，单个会话配置错误不能终止守护进程。
+        raise ValueError(str(exc)) from exc
+
+
+def _read_config(workspace: Workspace) -> myclaudeconfig:
+    config = myclaudeconfig()
 
     explicit = os.environ.get("MYCLAUDE_CONFIG")
     if explicit:
@@ -94,7 +109,7 @@ def get_config()->myclaudeconfig:
     else:
         config_paths = [
             Path(_DEFAULT_CONFIG_PATH).expanduser(),
-            Path(".myclaude/config.toml"),
+            workspace.resolve_path(".myclaude/config.toml"),
         ]
 
     for config_path in config_paths:

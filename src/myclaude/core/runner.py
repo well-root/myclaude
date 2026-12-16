@@ -42,6 +42,7 @@ from myclaude.core.tools.registry import ToolRegistry
 from myclaude.core.trace.provider import TracingProvider
 from myclaude.core.trace.writer import TraceWriter
 from myclaude.core.mcp.server import McpServerManager
+from myclaude.core.workspace import Workspace
 logger=logging.getLogger(__name__)
 
 def _now()->str:
@@ -99,19 +100,19 @@ class AgentRunner:
                             tool_whitelist:list[str]|None=None,
                             )->RunOutcome:
         run_id =  run_id or new_run_id()
+        workspace = session.workspace if session else Workspace()
+        config = session.config if session and session.config else self.config
         if session is not None and store is not None:
             run_path=store.runs_dir(session.id) / run_id
-            history=store.read_messages(session.id)
+            history = store.read_messages(
+                session.id, compaction=session.config.compaction if session.config else None
+            )
             notes=store.read_notes(session.id)
         else:
             run_path=self.run_dir /run_id
             history=[{"role":"user","content":goal}]
             notes=""
         run_path.mkdir(parents=True, exist_ok=True)
-
-        #从磁盘读取后拼进 system prompt
-        global_ctx=load_context_file(Path("~/.myclaude/context.md"))
-        project_ctx=load_context_file(Path(".myclaude/context.md"))
 
         # 单向转发，守护进程不持有本轮的 writer 和额外观察者。
         session_id_str = session.id if session is not None else ""
@@ -122,11 +123,9 @@ class AgentRunner:
         context = ExecutionContext(
             run_id=run_id,
             goal=goal,
-            max_steps=self.config.agent.max_steps,
+            max_steps=config.agent.max_steps,
             prefill_messages=history,
             session_notes=notes,
-            global_context=global_ctx,
-            project_context=project_ctx,
             system_prompt_override=system_prompt_override,
         )
 
@@ -141,9 +140,16 @@ class AgentRunner:
             await bus.publish(RunStartedEvent(run_id=run_id,goal=goal,ts=_now(),))
             cancelled=False
 
+            # 读取项目上下文失败也要发出 run.finished，避免单次任务一直等待。
+            failure_reason = "context_error"
             try:
+                context.global_context = load_context_file(Path("~/.myclaude/context.md"))
+                context.project_context = load_context_file(
+                    workspace.resolve_path(".myclaude/context.md")
+                )
+                failure_reason = "llm_error"
                 base_provider:LLMProvider= (self.provider or AnthropicProvider(
-                    self.config.llm.default_model
+                    config.llm.default_model
                 ))
                 #开始埋trace
                 provider:LLMProvider=base_provider
@@ -159,6 +165,8 @@ class AgentRunner:
                 )
                 registry = self._build_registry(
                     task_manager,
+                    workspace=workspace,
+                    max_steps=config.agent.max_steps,
                     session=session,
                     store=store,
                     run_id=run_id,
@@ -178,7 +186,7 @@ class AgentRunner:
                 loop = AgentLoop(provider, registry, bus,
                                 permission_manager=self.permission_manager,
                                 compactor=compactor,
-                                compact_threshold=self.config.compaction.auto_threshold,
+                                compact_threshold=config.compaction.auto_threshold,
                                 session_id=session_id_str,
                                 )
                 await loop.run(context)
@@ -196,7 +204,7 @@ class AgentRunner:
                     context.step,
                 )
                 if not context.is_done():
-                    context.mark_failure("llm_error")
+                    context.mark_failure(failure_reason)
 
             await bus.publish(
                 RunFinishedEvent(
@@ -228,6 +236,8 @@ class AgentRunner:
     def _build_registry(self,
                         task_manager: TaskManager,
                         *,
+                        workspace: Workspace,
+                        max_steps: int,
                         session:Session|None=None,
                         store:SessionStore|None=None,
                         run_id:str|None=None,
@@ -242,10 +252,10 @@ class AgentRunner:
             return allowed is  None or name in allowed
         registry = ToolRegistry()
         for tool in (
-            ReadFileTool(),
-            BashTool(),
-            WriteFileTool(),
-            ListDirTool(),
+            ReadFileTool(workspace),
+            BashTool(workspace),
+            WriteFileTool(workspace),
+            ListDirTool(workspace),
         ):
 
             if _ok(tool.name):
@@ -280,7 +290,8 @@ class AgentRunner:
                         parent_bus=bus,
                         parent_run_id=run_id,
                         permission_manager=self.permission_manager,
-                        max_steps=self.config.agent.max_steps,
+                        max_steps=max_steps,
+                        workspace=workspace,
                         task_registry=self.task_registry,
                         runs_dir=runs_dir,
                         session_id=session_id,
@@ -288,7 +299,7 @@ class AgentRunner:
                     )
                 )
             if _ok("agent_result"):
-                registry.register(AgentResultTool(self.task_registry))
+                registry.register(AgentResultTool(self.task_registry, session_id=session_id))
 
         # MCP 工具走同一条 invoke_tool 路径；名字带 server__ 前缀
         if self.mcp_manager is not None:

@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import ClassVar
 from pydantic import BaseModel
+from myclaude.core.workspace import Workspace
 @dataclass
 class ToolResult:
     content:str
@@ -23,4 +24,11 @@ class BaseTool(ABC):
     #执行工具调用
     @abstractmethod
     async def invoke(self,params:dict[str,object])->ToolResult:...
+
+
+class WorkspaceTool(BaseTool):
+    """Bind paths once, before any asynchronous tool calls."""
+
+    def __init__(self, workspace: Workspace | None = None) -> None:
+        self.workspace = workspace or Workspace()
 

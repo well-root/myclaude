@@ -81,7 +81,7 @@ async def _chat_async(config:myclaudeconfig)->int:
     loop_task=asyncio.create_task(client.run_event_loop())
     session_id:str|None=None
     try:
-        created = await client.send_command(
+        created = await client.send_workspace_command(
             "session.create", {"mode": "chat"}
         )
         session_id = str(created["session_id"])

@@ -4,7 +4,8 @@ import json
 import uuid
 from collections.abc import Awaitable,Callable
 from typing import Any
-from myclaude.core.bus.envelope import JsonRpcRequest
+from myclaude.core.bus.envelope import INVALID_PARAMS, JsonRpcRequest
+from myclaude.core.workspace import Workspace
 
 type EventHandler = Callable[dict[str, Any],Awaitable[None]]
 
@@ -47,6 +48,16 @@ class SocketClient:
     def on_event(self,handler: EventHandler ) -> None:
     #事务回调 这样可以加入多个handler
         self._event_handlers.append(handler)
+
+    async def send_workspace_command(
+        self, method: str, params: dict[str, Any], workspace: Workspace | None = None
+    ) -> dict[str, Any]:
+        # 老版本的 Core 会忽略新字段，必须在调度任务前识别。
+        workspace = workspace or Workspace()
+        info = await self.send_command("core.ping", {"client": "workspace"})
+        if not info.get("supports_workspace"):
+            raise IpcError(INVALID_PARAMS, "Restart myclaude-core to enable workspace support")
+        return await self.send_command(method, {**params, "workspace_root": str(workspace.root)})
 
     async def send_command(
             self,

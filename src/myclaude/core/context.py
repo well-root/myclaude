@@ -39,7 +39,7 @@ class ExecutionContext:
 
     #返回run的提示词 注入session note
     def system_prompt(self,base:str=BASE_SYSTEM_PROMPT)->str:
-        parts: list[str] = [base]
+        parts: list[str] = [self.system_prompt_override or base]
         if self.global_context.strip():
             parts.append("\n\n## Global Context\n" + self.global_context.strip())
         if self.project_context.strip():

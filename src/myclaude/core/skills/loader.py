@@ -3,6 +3,7 @@ import re
 
 from dataclasses import dataclass,field
 from pathlib import Path
+from myclaude.core.workspace import Workspace
 
 @dataclass
 class Skill:
@@ -81,10 +82,24 @@ def _parse_skill_file(path: Path) -> Skill:
 class SkillLoader:
     _BUILTIN_DIR = Path(__file__).parent / "builtin"
 
+    def __init__(self, workspace: Workspace | None = None) -> None:
+        self._workspace = workspace or Workspace()
+        self._local = self._workspace.root / ".myclaude/skills"
+
+    def _inside_project(self, path: Path) -> bool:
+        if not path.is_relative_to(self._local):
+            return True
+        try:
+            return path.resolve().is_relative_to(self._workspace.root)
+        except (OSError, RuntimeError):
+            return False
+
     # 按优先级查找 skill 文件；未找到返回 None
     def resolve(self, name: str) -> Skill | None:
+        if not name or name in (".", "..") or any(c in name for c in "/\\:"):
+            return None
         for path in self._search_paths(name):
-            if path.is_file():
+            if self._inside_project(path) and path.is_file():
                 try:
                     return _parse_skill_file(path)
                 except Exception:
@@ -95,7 +110,7 @@ class SkillLoader:
     #寻找出候选的列表
     def _search_paths(self, name: str) -> list[Path]:
         dirs = [
-            Path(".myclaude/skills"),
+            self._local,
             Path("~/.myclaude/skills").expanduser(),
             self._BUILTIN_DIR,
         ]
@@ -111,13 +126,15 @@ class SkillLoader:
         for d in [
             self._BUILTIN_DIR,
             Path("~/.myclaude/skills").expanduser(),
-            Path(".myclaude/skills"),
+            self._local,
         ]:
-            if d.is_dir():
+            if self._inside_project(d) and d.is_dir():
                 for f in sorted(d.glob("*.md")):
-                    seen[f.stem] = None
+                    if self._inside_project(f):
+                        seen[f.stem] = None
                 for f in sorted(d.glob("*/SKILL.md")):
-                    seen[f.parent.name] = None
+                    if self._inside_project(f):
+                        seen[f.parent.name] = None
         return list(seen)
 
     #列出所有可用的skill
@@ -126,16 +143,20 @@ class SkillLoader:
         for d in [
             self._BUILTIN_DIR,
             Path("~/.myclaude/skills").expanduser(),
-            Path(".myclaude/skills"),
+            self._local,
         ]:
-            if d.is_dir():
+            if self._inside_project(d) and d.is_dir():
                 for f in sorted(d.glob("*.md")):
+                    if not self._inside_project(f):
+                        continue
                     try:
                         skill = _parse_skill_file(f)
                         seen[skill.name] = skill
                     except Exception:
                         pass
                 for f in sorted(d.glob("*/SKILL.md")):
+                    if not self._inside_project(f):
+                        continue
                     try:
                         skill = _parse_skill_file(f)
                         seen[skill.name] = skill

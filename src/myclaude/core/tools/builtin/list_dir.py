@@ -1,6 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
-from myclaude.core.tools.base import ToolResult,BaseTool
+from myclaude.core.tools.base import ToolResult, WorkspaceTool
 from pydantic import BaseModel,ConfigDict,Field
 MAX_DEPTH=4
 MAX_ENTRIES=200
@@ -11,7 +11,7 @@ class ListDirParams(BaseModel):
     path: str="."
     max_depth: int=Field(default=2,ge=1,le=MAX_DEPTH)
 
-class ListDirTool(BaseTool):
+class ListDirTool(WorkspaceTool):
     params_model = ListDirParams
     name = "list_dir"
     max_retries = 2
@@ -45,16 +45,13 @@ class ListDirTool(BaseTool):
         path_str=p.path
         max_depth=p.max_depth
 
-        if ".." in Path(path_str).parts:
-            raise PermissionError(f"path traversal not allowed: {path_str}")
-
-        root=Path(path_str)
+        root = self.workspace.resolve_path(path_str)
         if not root.exists():
             raise FileNotFoundError(f"no such directory: {path_str}")
         if not root.is_dir():
             raise NotADirectoryError(f"no such directory: {path_str}")
 
-        lines:list[str]=[str(root)+"/"]
+        lines: list[str] = [str(Path(path_str)) + "/"]
         count=0
 
         def walk(directory:Path,depth:int,prefix:str)->None:
@@ -77,7 +74,8 @@ class ListDirTool(BaseTool):
                     f"{prefix}{connector}{entry.name}{suffix}"
                 )
                 count += 1
-                if entry.is_dir() and depth < max_depth:
+                if (entry.is_dir() and depth < max_depth
+                        and not entry.is_symlink() and not entry.is_junction()):
                     extension = (
                         "    " if i == len(entries) - 1 else "│   "
                     )

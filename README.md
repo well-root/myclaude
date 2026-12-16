@@ -154,7 +154,7 @@ MYCLAUDE_LLM_DEFAULT_MODEL=deepseek-flash
 
 `ANTHROPIC_API_KEY` 是实际调用模型的必要条件；守护进程本身可以在没有 key 的情况下启动（provider 惰性创建），但 run 或 `/compact` 会失败。
 
-`.env` 按**当前工作目录**加载，`core start` 启动的守护进程会继承该目录，因此请始终在项目根目录执行命令。
+`core start` 从启动目录加载守护进程的 `.env`。其他项目连接时不会把它们的 `.env` 合并到守护进程环境中。
 
 ### 2. 启动并使用
 
@@ -186,6 +186,22 @@ uv run myclaude core stop
 | `myclaude` | 短生命周期 CLI | `ping` / `chat` / `run` / `trace` / `core start\|status\|stop` |
 | `myclaude-core` | 前台守护进程（也可 `python -m myclaude.core`） | 持有会话、模型连接、工具执行、权限与追踪 |
 | `myclaude-tui` | Textual 客户端（`python -m myclaude.tui`） | 流式对话界面，连接已运行的守护进程 |
+
+### 同一个守护进程使用多个项目
+
+CLI 和 TUI 在创建会话或提交一次性任务时，把当前目录作为 `workspace_root` 传给 Core。会话创建后根目录固定，写入 `meta.json`。旧客户端没有传目录时沿用 Core 的启动目录。启动目录及其子目录默认可用，其他项目需在启动 Core 前显式加入允许范围。例如在 PowerShell 的当前窗口中运行以下命令。
+
+```powershell
+$env:MYCLAUDE_WORKSPACE_ROOTS = 'D:\projects\alpha;D:\projects\beta'
+uv run myclaude core start
+```
+
+从各项目目录启动已安装的 `myclaude chat`、`myclaude run` 或 `myclaude-tui` 即可。目录列表使用系统路径分隔符，Windows 用分号，Linux 和 macOS 用冒号。目录必须是已存在的绝对路径。未获准或无效的目录会在创建会话前报错。升级后请重启 Core，新客户端会在发送任务前检查守护进程是否支持工作空间。
+
+- 主代理、后台子代理和嵌套子代理共享所属会话的工作空间。文件工具在该目录下解析相对路径，禁止越界。Shell 通过 `cwd` 指定起始目录，不改变 Core 的当前目录。Shell 仍可运行访问其他路径的命令，需结合审批使用。
+- `session.create` 和 `agent.run` 返回实际绑定的 `workspace_root`。发送消息、读取历史、压缩和关闭会话需使用创建它的连接。后台子代理的结果只允许所属会话读取。
+- 项目上下文、技能和角色从工作空间的 `.myclaude/` 读取。项目配置中的 `[agent]`、`[llm]` 和 `[compaction]` 随会话加载。连接地址、凭据、日志和权限策略仍由守护进程统一管理。永久授权目前仍跨项目共享。
+- 工作空间代码放在 `src/myclaude/core/workspace.py`，测试放在 `tests/unit/test_workspace*.py`。多项目测试仅使用 pytest 临时目录，测试结束由测试框架清理。
 
 ---
 
@@ -282,6 +298,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | `MYCLAUDE_CONFIG` | 指定唯一的配置文件路径 |
 | `MYCLAUDE_HOST` / `MYCLAUDE_PORT` | 守护进程监听地址（默认 `127.0.0.1:7437`） |
 | `MYCLAUDE_ALLOW_GLOBAL_EVENTS` | 允许客户端主动订阅全局事件，默认关闭 |
+| `MYCLAUDE_WORKSPACE_ROOTS` | Core 启动时额外允许的项目根目录列表，默认空 |
 | `MYCLAUDE_LOG_LEVEL` | 日志级别，默认 `INFO` |
 | `MYCLAUDE_LOG_FILE` | 日志文件路径，空字符串关闭文件日志 |
 | `MYCLAUDE_LOG_FORMAT` | `text` 或 `json` |
@@ -356,6 +373,7 @@ src/myclaude/
 ├── core/
 │   ├── app.py        # 守护进程入口：RPC 注册、总线、生命周期
 │   ├── runner.py     # 单次 run 编排：上下文、工具注册表、事件、持久化
+│   ├── workspace.py  # 会话根目录、允许范围与相对路径解析
 │   ├── loop.py       # ReAct 循环：LLM ↔ 工具
 │   ├── config.py     # 默认值 / TOML / .env / 环境变量
 │   ├── context.py    # 消息上下文与 system prompt 组装

@@ -5,7 +5,7 @@ from myclaude.core.context import ExecutionContext
 #管理subagent的周期
 class BackgroundTaskRegistry:
     def __init__(self)->None:
-        self._tasks:dict[str,tuple[asyncio.Task,ExecutionContext]] = {}
+        self._tasks: dict[tuple[str, str], tuple[asyncio.Task[None], ExecutionContext]] = {}
 
 
 
@@ -14,13 +14,15 @@ class BackgroundTaskRegistry:
             run_id:str,
             task:asyncio.Task[None],
             context:ExecutionContext,
+            *,
+            session_id: str = "",
     )->None:
-        self._tasks[run_id] = (task, context)
+        self._tasks[session_id, run_id] = (task, context)
 
 
     #查询任务和上下文
-    def get(self,run_id:str)->tuple[asyncio.Task,ExecutionContext]|None:
-        return self._tasks.get(run_id)
+    def get(self, run_id: str, *, session_id: str = "") -> tuple[asyncio.Task, ExecutionContext] | None:
+        return self._tasks.get((session_id, run_id))
 
 
     def all(self)->list[tuple[asyncio.Task[None],ExecutionContext]]:
