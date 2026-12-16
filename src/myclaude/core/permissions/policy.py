@@ -49,8 +49,8 @@ DEFAULT_POLICIES: dict[str, ToolPolicy] = {
     "note_save":  ToolPolicy(default=PermissionDecision.ALLOW),
 }
 
-# 未在 DEFAULT_POLICIES 中登记的工具的兜底策略
-_UNKNOWN_TOOL_DEFAULT = PermissionDecision.ASK
+# 未在当前策略表中登记的工具默认需要审批。
+UNKNOWN_TOOL_POLICY = ToolPolicy(default=PermissionDecision.ASK)
 
 # bash 参数中展示用的关键字段映射
 _PREVIEW_KEY: dict[str, str] = {
@@ -73,33 +73,32 @@ def param_preview(tool_name:str,params:dict[str,Any])->str:
     snippet = str(params)
     return snippet[:_PREVIEW_MAX] if len(snippet) > _PREVIEW_MAX else snippet
 
-#对工具静态策略的评估 返回响应的状态吗
+
 def evaluate(
-        tool_name:str,
-        params:dict[str,Any],
-        policy:ToolPolicy|None=None,
-
-)->PermissionDecision:
+    tool_name: str,
+    params: dict[str, Any],
+    policy: ToolPolicy | None = None,
+    *,
+    session_decision: str | None = None,
+    persistent_decision: str | None = None,
+) -> PermissionDecision:
+    """纯决策函数。拒绝优先，目录外检查只收紧自动允许的命令。"""
     if policy is None:
-        policy = DEFAULT_POLICIES.get(tool_name)
+        policy = DEFAULT_POLICIES.get(tool_name, UNKNOWN_TOOL_POLICY)
 
-    if policy is None:
-        return _UNKNOWN_TOOL_DEFAULT
+    command = str(params.get("command", "")) if tool_name == "bash" else ""
+    saved = (session_decision, persistent_decision)
+    if PermissionDecision.DENY in saved:
+        return PermissionDecision.DENY
+    if command and any(re.search(pattern, command) for pattern in policy.deny_patterns):
+        return PermissionDecision.DENY
 
-    command=str(params.get("command","")) if tool_name=="bash" else ""
+    decision = policy.default
+    if PermissionDecision.ALLOW in saved or (
+        command and any(re.search(pattern, command) for pattern in policy.allow_patterns)
+    ):
+        decision = PermissionDecision.ALLOW
 
-    #四个状态的回归
-    if command :
-        for pat in policy.deny_patterns:
-            if re.search(pat, command):
-                return PermissionDecision.DENY
-
-    if command and matches_outside_cwd(command):
+    if decision == PermissionDecision.ALLOW and command and matches_outside_cwd(command):
         return PermissionDecision.ASK
-
-    if command:
-        for pat in policy.allow_patterns:
-            if re.search(pat, command):
-                return PermissionDecision.ALLOW
-
-    return policy.default
+    return decision

@@ -2,7 +2,6 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-import re
 from collections.abc import Awaitable,Callable
 from dataclasses import dataclass
 from datetime import UTC
@@ -12,9 +11,10 @@ from typing import Any
 from myclaude.core.events.bus import PermissionDeliveryError
 from myclaude.core.permissions.policy import (
     DEFAULT_POLICIES,
+    UNKNOWN_TOOL_POLICY,
     PermissionDecision,
     ToolPolicy,
-    matches_outside_cwd,
+    evaluate as evaluate_policy,
     param_preview,
 )
 from myclaude.core.permissions.storage import load_policy_file, save_policy_file
@@ -41,7 +41,7 @@ class PermissionManager:
             timeout_s:float=60.0,
 
     ) -> None:
-        self.policies:dict[str, ToolPolicy] = policies or dict(DEFAULT_POLICIES)
+        self.policies = dict(DEFAULT_POLICIES) if policies is None else policies
         self.pending:dict[str,_PendingRequest]={}
         self.policy_file:Path=policy_file
         self._persistent_always: dict[str, str] = (
@@ -50,11 +50,17 @@ class PermissionManager:
         self._session_always: dict[tuple[str, str], str] = {}
         self.timeout_s:float=timeout_s
 
-        # 对工具名 + 参数执行 4 层静态评估，不挂起
-    def evaluate(self, tool_name: str, params: dict[str, Any]) -> PermissionDecision:
-        from myclaude.core.permissions.policy import evaluate
-        policy = self.policies.get(tool_name)
-        return evaluate(tool_name, params, policy)
+    def evaluate(
+        self, tool_name: str, params: dict[str, Any], session_id: str = ""
+    ) -> PermissionDecision:
+        """预判和实际执行读取相同的规则与已保存决策，不发起审批。"""
+        return evaluate_policy(
+            tool_name,
+            params,
+            self.policies.get(tool_name, UNKNOWN_TOOL_POLICY),
+            session_decision=self._session_always.get((session_id, tool_name)),
+            persistent_decision=self._persistent_always.get(tool_name),
+        )
 
     #进行权限的检查
     async def check_and_wait(
@@ -65,44 +71,11 @@ class PermissionManager:
             session_id: str,
             event_emitter: Callable[[dict[str, Any]], Awaitable[None]],
     ) -> tuple[bool, str]:
-        command = str(params.get("command", "")) if tool_name == "bash" else ""
-        policy = self.policies.get(tool_name)
-
-        if command and policy:
-            for pat in policy.deny_patterns:
-                if re.search(pat, command):
-                    logger.debug("permission: deny_pattern hit tool=%s", tool_name)
-                    return False, "auto_deny"
-
-
-        outside_cwd=bool(command and matches_outside_cwd(command))
-
-        if not outside_cwd:
-            #sessiom缓存
-            session_key=(session_id, tool_name)
-            if session_key in self._session_always:
-                cached = self._session_always[session_key]
-                logger.debug("permission: session cache hit tool=%s decision=%s", tool_name, cached)
-                return cached == "allow", f"auto_{cached}"
-
-
-        #session总是统一的 跨越session
-        if tool_name in self._persistent_always:
-            cached = self._persistent_always[tool_name]
-            logger.debug("permission: persistent cache hit tool=%s decision=%s", tool_name, cached)
-            return cached == "allow", f"auto_{cached}"
-
-        if command and policy:
-            for pat in policy.allow_patterns:
-                if re.search(pat, command):
-                    return True, "auto_allow"
-
-        if policy is not None:
-            if policy.default == PermissionDecision.ALLOW:
-                return True, "auto_allow"
-            if policy.default == PermissionDecision.DENY:
-                return False, "auto_deny"
-
+        decision = self.evaluate(tool_name, params, session_id=session_id)
+        if decision == PermissionDecision.DENY:
+            return False, "auto_deny"
+        if decision == PermissionDecision.ALLOW:
+            return True, "auto_allow"
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future[str] = loop.create_future()

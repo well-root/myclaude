@@ -315,9 +315,14 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | `bash`、`write_file` | `ask` |
 | 其他未登记工具（含任务工具、`spawn_agent`、MCP 工具） | `ask` |
 
-- 决策：`allow_once`、`always_allow`、`deny_once`、`always_deny`。
-- 「永久」决策写入 `~/.myclaude/policy.toml` 的 `[always]` 表，下次启动继续生效。
-- `bash` 额外做目录外启发式检测（绝对路径、`~`、`..`、`$HOME`、盘符路径等）；命中即强制 `ask`，即使配置了允许规则。
+权限预判和工具执行共用 `permissions/policy.py` 的 `evaluate()`。预判时向 `PermissionManager.evaluate()` 传入与执行时相同的 `session_id`，即可使用同一组会话和永久决策。判断顺序如下。
+
+1. 命中 `bash` 拒绝规则、会话拒绝或永久拒绝时，直接拒绝。拒绝优先于已有的允许。
+2. 其余请求按会话允许、永久允许、`bash` 允许规则、工具默认策略决定。显式传入自定义策略表时，表外工具默认询问。
+3. 对本可自动允许的 `bash` 命令，若检测到可能操作工作目录外的路径（绝对路径、`~`、`..`、`$HOME`、盘符等），每次都需询问。已经拒绝的操作仍然拒绝。
+
+- 只有 `ask` 会发起审批。可选决策包括 `allow_once`、`always_allow`、`deny_once`、`always_deny`。
+- 永久决策按工具名写入 `~/.myclaude/policy.toml` 的 `[always]` 表，跨会话生效。单次决策不写入缓存或文件。
 - 审批默认等待 60 秒，超时按拒绝处理。只有所属会话的连接可以答复，断开时解除该连接的订阅并拒绝仍在等待的审批。
 
 ---
@@ -383,6 +388,7 @@ uv run python scripts/s1_selftest.py
 ```
 
 - `tests/unit` 覆盖传输层、IPC 广播、任务管理、内置工具、追踪、stdout 渲染与 TUI 渲染。工具重试与结果通知的回归测试在 `tests/unit/test_tool_retry.py`。
+- `tests/unit/test_permission_policy.py` 验证权限预判、实际审批和持久化规则的一致性。
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
 
