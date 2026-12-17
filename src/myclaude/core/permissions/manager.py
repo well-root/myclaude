@@ -2,7 +2,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-from collections.abc import Awaitable,Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -17,14 +17,16 @@ from myclaude.core.permissions.policy import (
     evaluate as evaluate_policy,
     param_preview,
 )
-from myclaude.core.permissions.storage import load_policy_file, save_policy_file
+from myclaude.core.permissions.storage import load_policy_file, project_policy_path, save_policy_file
 from myclaude.core.workspace import Workspace
 
 
 logger = logging.getLogger(__name__)
 
-def _now()->str:
+
+def _now() -> str:
     return datetime.datetime.now(UTC).isoformat()
+
 
 @dataclass
 class _PendingRequest:
@@ -32,55 +34,75 @@ class _PendingRequest:
     session_id: str
     tool_name: str
 
-#管理员的使用权限 评估超时之类的操作
-class PermissionManager:
-    def __init__(
-            self,
-            policies: dict[str, ToolPolicy]|None=None,
-            *,
-            policy_file:Path|None=None,
-            timeout_s:float=60.0,
 
+class PermissionManager:
+    """Share pending requests across Core, but scope every grant to its workspace."""
+
+    def __init__(
+        self,
+        policies: dict[str, ToolPolicy] | None = None,
+        *,
+        policy_file: Path | None = None,
+        timeout_s: float = 60.0,
     ) -> None:
         self.policies = dict(DEFAULT_POLICIES) if policies is None else policies
-        self.pending:dict[str,_PendingRequest]={}
-        self.policy_file:Path=policy_file
-        self._persistent_always: dict[str, str] = (
-            load_policy_file(policy_file) if policy_file is not None else {}
-        )
-        self._session_always: dict[tuple[str, str], str] = {}
-        self.timeout_s:float=timeout_s
+        self.pending: dict[str, _PendingRequest] = {}
+        self.policy_file = policy_file.expanduser().absolute() if policy_file is not None else None
+        self._default_workspace = Workspace()
+        legacy = load_policy_file(self.policy_file) if self.policy_file is not None else {}
+        self._legacy_denied = {name for name, value in legacy.items() if value == "deny"}
+        self._projects: dict[Workspace, dict[str, str]] = {}
+        self.timeout_s = timeout_s
+
+    def _decisions(self, workspace: Workspace) -> dict[str, str]:
+        if workspace not in self._projects:
+            decisions = {}
+            if self.policy_file is not None:
+                path = project_policy_path(self.policy_file, workspace)
+                decisions = load_policy_file(path, workspace=workspace)
+            self._projects[workspace] = decisions
+        return self._projects[workspace]
 
     def evaluate(
         self, tool_name: str, params: dict[str, Any], session_id: str = "",
         *, workspace: Workspace | None = None,
     ) -> PermissionDecision:
-        """预判和实际执行读取相同的规则与已保存决策，不发起审批。"""
+        """Preview the same project rules used during execution, without prompting."""
+        workspace = workspace or self._default_workspace
+        if tool_name in self._legacy_denied:
+            return PermissionDecision.DENY
+        try:
+            saved = self._decisions(workspace).get(tool_name)
+        except (OSError, ValueError):
+            logger.error("Cannot read project policy, blocking tool execution")
+            return PermissionDecision.DENY
         return evaluate_policy(
             tool_name,
             params,
             self.policies.get(tool_name, UNKNOWN_TOOL_POLICY),
-            session_decision=self._session_always.get((session_id, tool_name)),
-            persistent_decision=self._persistent_always.get(tool_name),
+            persistent_decision=saved,
             workspace=workspace,
         )
 
-    #进行权限的检查
     async def check_and_wait(
-            self,
-            tool_use_id: str,
-            tool_name: str,
-            params: dict[str, Any],
-            session_id: str,
-            event_emitter: Callable[[dict[str, Any]], Awaitable[None]],
-            *, workspace: Workspace | None = None,
+        self,
+        tool_use_id: str,
+        tool_name: str,
+        params: dict[str, Any],
+        session_id: str,
+        event_emitter: Callable[[dict[str, Any]], Awaitable[None]],
+        *,
+        workspace: Workspace | None = None,
     ) -> tuple[bool, str]:
+        workspace = workspace or self._default_workspace
         decision = self.evaluate(tool_name, params, session_id=session_id, workspace=workspace)
         if decision == PermissionDecision.DENY:
             return False, "auto_deny"
         if decision == PermissionDecision.ALLOW:
             return True, "auto_allow"
 
+        if tool_use_id in self.pending:
+            return False, "auto_deny"
         loop = asyncio.get_running_loop()
         future: asyncio.Future[str] = loop.create_future()
         self.pending[tool_use_id] = _PendingRequest(
@@ -113,56 +135,38 @@ class PermissionManager:
         finally:
             self.pending.pop(tool_use_id, None)
 
-        allowed = self._apply_response(raw, session_id, tool_name)
-        return allowed, raw
+        # A second session can deny the same tool while this prompt is open.
+        if self.evaluate(tool_name, params, session_id, workspace=workspace) == PermissionDecision.DENY:
+            return False, "auto_deny"
+        if raw in ("always_allow", "always_deny"):
+            value = "allow" if raw == "always_allow" else "deny"
+            if not self._remember(workspace, tool_name, value):
+                return value == "allow", f"{value}_once"
+        return raw in ("allow_once", "always_allow"), raw
 
+    def _remember(self, workspace: Workspace, tool_name: str, value: str) -> bool:
+        saved = self._decisions(workspace)
+        if self.policy_file is not None:
+            path = project_policy_path(self.policy_file, workspace)
+            try:
+                save_policy_file({**saved, tool_name: value}, path, workspace=workspace)
+            except (OSError, ValueError):
+                logger.error("Cannot save project policy, no persistent grant issued")
+                # Keep a denial in memory, but never cache an unsaved grant.
+                if value == "deny":
+                    saved[tool_name] = value
+                return False
+        saved[tool_name] = value
+        return True
 
-    #返回客户端的决策
-    def respond(self,tool_use_id:str,decision:str)->None:
-        req=self.pending.pop(tool_use_id, None)
+    def respond(self, tool_use_id: str, decision: str) -> None:
+        # Keep the ID reserved until its waiter exits the finally block.
+        req = self.pending.get(tool_use_id)
         if req is None:
             logger.warning("permission.respond: unknown tool_use_id=%s", tool_use_id)
             return
         if not req.future.done():
             req.future.set_result(decision)
-
-
-
-    #更新session 和进行persistent缓存 返回是否放行的结构
-    def _apply_response(self, decision: str, session_id: str, tool_name: str) -> bool:
-        allow = decision in ("allow_once", "always_allow")
-        if decision == "always_allow":
-            self._session_always[(session_id, tool_name)] = "allow"
-            self._persistent_always[tool_name] = "allow"
-            logger.info(
-                "permission: always allow tool=%s policy_file=%s persistent=%s",
-                tool_name, self.policy_file, self._persistent_always,
-            )
-            if self.policy_file is not None:
-                try:
-                    save_policy_file(self._persistent_always, self.policy_file)
-                    logger.info("permission: policy.toml written path=%s", self.policy_file)
-                except Exception:
-                    logger.exception("permission: failed to write policy.toml path=%s", self.policy_file)
-            else:
-                logger.warning("permission: policy_file is None, skipping persistence")
-        elif decision == "always_deny":
-            self._session_always[(session_id, tool_name)] = "deny"
-            self._persistent_always[tool_name] = "deny"
-            logger.info(
-                "permission: always deny tool=%s policy_file=%s persistent=%s",
-                tool_name, self.policy_file, self._persistent_always,
-            )
-            if self.policy_file is not None:
-                try:
-                    save_policy_file(self._persistent_always, self.policy_file)
-                    logger.info("permission: policy.toml written path=%s", self.policy_file)
-                except Exception:
-                    logger.exception("permission: failed to write policy.toml path=%s", self.policy_file)
-            else:
-                logger.warning("permission: policy_file is None, skipping persistence")
-        return allow
-
 
     #客户端拒绝所有的请求 防止挂起
     def cancel_session(self, session_id: str, reason: str = "client_disconnected") -> None:
@@ -171,7 +175,7 @@ class PermissionManager:
             if req.session_id == session_id
         ]
         for uid in to_cancel:
-            req = self.pending.pop(uid)
+            req = self.pending[uid]
             if not req.future.done():
                 logger.debug(
                     "permission: cancel pending tool_use_id=%s reason=%s", uid, reason

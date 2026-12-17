@@ -74,9 +74,9 @@ class PermissionSelect(Static):
 
     _CHOICES: tuple[tuple[str, str, str], ...] = (
         ("allow_once",   "Allow once",   "y / 1"),
-        ("always_allow", "Always allow", "a / 2"),
+        ("always_allow", "Always allow in project", "a / 2"),
         ("deny_once",    "Deny",         "n / 3"),
-        ("always_deny",  "Always deny",  "d / 4"),
+        ("always_deny",  "Always deny in project",  "d / 4"),
     )
     _KEY_MAP: dict[str, str] = {
         "y": "allow_once",  "1": "allow_once",
@@ -170,9 +170,9 @@ class PermissionBlock(Static):
 
     _LABEL_MAP: dict[str, str] = {
         "allow_once":   "allowed (once)",
-        "always_allow": "always allowed",
+        "always_allow": "always allowed in project",
         "deny_once":    "denied",
-        "always_deny":  "always denied",
+        "always_deny":  "always denied in project",
         "timeout":      "⏱ timed out",
     }
     LABEL_MAP = _LABEL_MAP

@@ -12,6 +12,8 @@ from myclaude.core.permissions import (
     save_policy_file,
 )
 from myclaude.core.permissions.policy import evaluate
+from myclaude.core.permissions.storage import project_policy_path
+from myclaude.core.workspace import Workspace
 from myclaude.core.tools import ToolRegistry, ToolResult, invoke_tool
 from myclaude.core.tools.builtin import BashTool
 
@@ -48,7 +50,7 @@ async def test_permanent_allow_cannot_skip_outside_approval_after_restart(tmp_pa
     local = {"command": "echo hello"}
     outside = {"command": "cd .."}
     await check(manager, "bash", local, reply="always_allow")
-    assert load_policy_file(path) == {"bash": "allow"}
+    assert load_policy_file(project_policy_path(path, Workspace())) == {"bash": "allow"}
 
     for current in (manager, PermissionManager(policy_file=path)):
         assert await check(current, "bash", local) == ((True, "auto_allow"), [])
@@ -68,7 +70,8 @@ async def test_permanent_allow_cannot_skip_outside_approval_after_restart(tmp_pa
 ])
 async def test_preview_honors_saved_decisions(tmp_path, tool, previous, expected):
     path = tmp_path / "policy.toml"
-    save_policy_file({tool: previous}, path)
+    workspace = Workspace()
+    save_policy_file({tool: previous}, project_policy_path(path, workspace), workspace=workspace)
     manager = PermissionManager(policy_file=path)
     params = {"command": "cd .."} if tool == "bash" else {}
     assert manager.evaluate(tool, params) == expected
@@ -100,7 +103,8 @@ async def test_missing_custom_policy_falls_back_to_ask(policies):
 
 async def test_explicit_deny_wins_over_allows_and_outside_check(tmp_path):
     path = tmp_path / "policy.toml"
-    save_policy_file({"bash": "allow"}, path)
+    workspace = Workspace()
+    save_policy_file({"bash": "allow"}, project_policy_path(path, workspace), workspace=workspace)
     policy = ToolPolicy(Decision.ALLOW, allow_patterns=[".*"], deny_patterns=[r"^cd\b"])
     manager = PermissionManager({"bash": policy}, policy_file=path)
     params = {"command": "cd .."}

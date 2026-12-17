@@ -52,7 +52,6 @@ from myclaude.core.transport.socket_server import (
 )
 
 from myclaude.core.permissions.manager import PermissionManager
-from myclaude.core.permissions.storage import load_policy_file
 
 logger=logging.getLogger(__name__)
 
@@ -297,16 +296,15 @@ class coreAPP:
         self.broadcaster=IpcEventBroadcaster(trace=self.trace)
         self.bus.subscribe(self.broadcaster.handle)
 
-        # 权限管理器：进程内共享一份 pending / always 缓存
+        # 共享审批队列，按工作空间加载永久决策。
         policy_file = Path("~/.myclaude/policy.toml").expanduser()
         self.permission_manager = PermissionManager(
             policy_file=policy_file,
             timeout_s=self.config.permission.timeout_s,
         )
         logger.info(
-            "permission manager: timeout_s=%.1f  persistent=%d entries",
+            "permission manager: timeout_s=%.1f, project-scoped decisions",
             self.config.permission.timeout_s,
-            len(load_policy_file(policy_file)),
         )
 
 

@@ -43,7 +43,7 @@ class ChatPrinter:
             param_preview = str(event.get("param_preview", ""))
             tool_use_id = str(event.get("tool_use_id", ""))
             print(f"[permission] {tool_name}  {param_preview}")
-            print("  y=allow once  a=always allow  n=deny once  d=always deny")
+            print("  y=allow once  a=always allow in project  n=deny once  d=always deny in project")
             self.pending_permission_id = tool_use_id
         elif t in ("permission.granted", "permission.denied"):
             if event.get("tool_use_id") == self.pending_permission_id:
@@ -114,8 +114,8 @@ async def _chat_async(config:myclaudeconfig)->int:
                 decision = _DECISION_MAP.get(content.lower())
                 if decision is None:
                     print(
-                        "  enter y (allow once), a (always allow), "
-                        "n (deny once), d (always deny)"
+                        "  enter y (allow once), a (always allow in project), "
+                        "n (deny once), d (always deny in project)"
                     )
                     continue
                 tool_use_id = printer.pending_permission_id

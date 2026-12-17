@@ -42,7 +42,7 @@ Agent 采用 ReAct 循环：模型返回 `tool_use` 就执行工具并回填 `to
 
 - ReAct 工具循环，支持步数上限（默认 20）。
 - 内置工具：`read_file`、`write_file`、`list_dir`、`bash`、任务管理（`task_create/update/list/get`）、会话笔记 `note_save`。
-- 权限网关：`allow` / `deny` / `ask` 三态，支持单次与永久决策，永久决策持久化到 `~/.myclaude/policy.toml`。
+- 权限网关支持 `allow` / `deny` / `ask` 三态。永久决策仅对当前项目生效。
 - Markdown 技能：`/name args` 触发，支持 `allowed_tools` 白名单与 `$ARGUMENTS` 替换；内置 `init`、`orchestrate`、`review`、`summarize`。
 - 子代理：`spawn_agent` / `agent_result`，支持同步与后台执行，嵌套深度上限 2；内置 planner / executor / reviewer 角色。
 - 任务清单：JSON 持久化，支持状态与 `blocked_by` 依赖。
@@ -200,7 +200,7 @@ uv run myclaude core start
 
 - 主代理、后台子代理和嵌套子代理共享所属会话的工作空间。文件工具在该目录下解析相对路径，禁止越界。Shell 通过 `cwd` 指定起始目录，不改变 Core 的当前目录。Shell 仍可运行访问其他路径的命令，需结合审批使用。
 - `session.create` 和 `agent.run` 返回实际绑定的 `workspace_root`。发送消息、读取历史、压缩和关闭会话需使用创建它的连接。后台子代理的结果只允许所属会话读取。
-- 项目上下文、技能和角色从工作空间的 `.myclaude/` 读取。项目配置中的 `[agent]`、`[llm]` 和 `[compaction]` 随会话加载。连接地址、凭据、日志和权限策略仍由守护进程统一管理。永久授权目前仍跨项目共享。
+- 项目上下文、技能和角色从工作空间的 `.myclaude/` 读取。项目配置中的 `[agent]`、`[llm]` 和 `[compaction]` 随会话加载。连接地址、凭据和日志由守护进程统一管理。主代理和子代理按同一个工作空间查询永久授权。
 - 工作空间代码放在 `src/myclaude/core/workspace.py`，测试放在 `tests/unit/test_workspace*.py`。多项目测试仅使用 pytest 临时目录，测试结束由测试框架清理。
 
 ---
@@ -335,11 +335,13 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 权限预判和工具执行共用 `permissions/policy.py` 的 `evaluate()`。预判时向 `PermissionManager.evaluate()` 传入与执行时相同的 `workspace` 和 `session_id`。
 
 1. 文件工具检查请求路径和解析链接后的真实路径，拒绝越界、敏感路径和存在多个硬链接的普通文件。目录列表隐藏这些条目。保护范围包括 `.env` 及其变体（保留 `.env.example`）、常见私钥、凭据文件、`.ssh`、`.aws`、`.git` 和 MyClaude 权限文件。按名称识别，无法判断任意文件内容是否包含密钥。
-2. 命中 `bash` 拒绝规则或已有拒绝时直接拒绝。其余请求按已有授权、`bash` 允许规则、工具默认策略决定。自定义策略表中未登记的工具默认询问。
+2. 命中 `bash` 拒绝规则或已有拒绝时直接拒绝。其余请求按项目授权、`bash` 允许规则、工具默认策略决定。自定义策略表中未登记的工具默认询问。
 3. 对本可自动允许的 `bash` 命令，检测到敏感路径或目录外操作（绝对路径、`~`、`..`、`$HOME`、盘符等）时每次都需询问。Shell 检查依赖命令文本，无法隔离脚本、变量展开和间接访问。只在可信项目中授予 Shell 永久权限。
 
 - 只有 `ask` 会发起审批。可选决策包括 `allow_once`、`always_allow`、`deny_once`、`always_deny`。
-- 永久决策按工具名写入 `~/.myclaude/policy.toml` 的 `[always]` 表，跨会话生效。单次决策不写入缓存或文件。
+- 永久允许和拒绝保存在用户目录 `~/.myclaude/policies/<SHA-256>.toml` 的 `[always]` 表中。文件名取自规范化后的项目绝对路径，文件内标明项目目录。同一根目录的会话共享决策，父子目录、同名项目和移动后的项目分别授权。单次决策不写入缓存或文件。
+- 升级后重启 Core。旧 `~/.myclaude/policy.toml` 保持原样，仅继承 `[always]` 中的拒绝。旧允许失效，按项目重新审批。Core 不加载仓库提供的授权。撤销某条永久决策时，在对应用户策略文件中移除该工具的条目并重启 Core。
+- 项目策略文件损坏或记录的目录不匹配时，该项目暂停执行工具。若永久决策保存失败，允许仅对本次调用生效，拒绝在当前 Core 进程中继续有效。可检查策略目录的写权限及 Core 日志。
 - 审批默认等待 60 秒，超时按拒绝处理。只有所属会话的连接可以答复，断开时解除该连接的订阅并拒绝仍在等待的审批。
 
 ---
@@ -354,7 +356,8 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | `~/.myclaude/logs/tui.log` | TUI 日志（5 MB × 3 轮转） |
 | `~/.myclaude/traces/daemon.jsonl` | 默认追踪文件 |
 | `~/.myclaude/myclaude-core.pid` | `core stop` 使用的 PID 文件 |
-| `~/.myclaude/policy.toml` | 持久化权限决策 |
+| `~/.myclaude/policy.toml` | 旧版全局拒绝规则，只读 |
+| `~/.myclaude/policies/<SHA-256>.toml` | 每个项目一份永久策略，只由用户或 Core 管理，项目停用后可手动清理 |
 | `~/.myclaude/sessions/<session-id>/` | `meta.json`、`thread.jsonl`、`notes.md`、`runs/` |
 | `~/.myclaude/agents/<name>.toml` | 全局 Agent 角色配置 |
 | `./.myclaude/agents/<name>.toml` | 项目 Agent 角色配置 |
@@ -407,7 +410,7 @@ uv run python scripts/s1_selftest.py
 
 - `tests/unit` 覆盖传输层、IPC 广播、任务管理、内置工具、追踪、stdout 渲染与 TUI 渲染。工具重试与结果通知的回归测试在 `tests/unit/test_tool_retry.py`。
 - `tests/unit/test_permission_policy.py` 验证权限预判、实际审批和持久化规则的一致性。
-- `tests/unit/test_sensitive_paths.py` 使用临时目录验证敏感路径、链接和 Shell 审批规则。
+- `tests/unit/test_sensitive_paths.py` 和 `tests/unit/test_project_permissions.py` 使用临时目录验证敏感路径、项目授权和旧策略兼容性。
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
 
