@@ -211,7 +211,7 @@ class SpawnAgentTool(BaseTool):
         def _allowed(name: str) -> bool:
             return allowed is None or name in allowed
 
-        registry = ToolRegistry()
+        registry = ToolRegistry(self._workspace)
         for tool_type in (ReadFileTool, BashTool, WriteFileTool, ListDirTool):
             t = tool_type(self._workspace)
             if _allowed(t.name):

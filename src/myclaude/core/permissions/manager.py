@@ -18,6 +18,7 @@ from myclaude.core.permissions.policy import (
     param_preview,
 )
 from myclaude.core.permissions.storage import load_policy_file, save_policy_file
+from myclaude.core.workspace import Workspace
 
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,8 @@ class PermissionManager:
         self.timeout_s:float=timeout_s
 
     def evaluate(
-        self, tool_name: str, params: dict[str, Any], session_id: str = ""
+        self, tool_name: str, params: dict[str, Any], session_id: str = "",
+        *, workspace: Workspace | None = None,
     ) -> PermissionDecision:
         """预判和实际执行读取相同的规则与已保存决策，不发起审批。"""
         return evaluate_policy(
@@ -60,6 +62,7 @@ class PermissionManager:
             self.policies.get(tool_name, UNKNOWN_TOOL_POLICY),
             session_decision=self._session_always.get((session_id, tool_name)),
             persistent_decision=self._persistent_always.get(tool_name),
+            workspace=workspace,
         )
 
     #进行权限的检查
@@ -70,8 +73,9 @@ class PermissionManager:
             params: dict[str, Any],
             session_id: str,
             event_emitter: Callable[[dict[str, Any]], Awaitable[None]],
+            *, workspace: Workspace | None = None,
     ) -> tuple[bool, str]:
-        decision = self.evaluate(tool_name, params, session_id=session_id)
+        decision = self.evaluate(tool_name, params, session_id=session_id, workspace=workspace)
         if decision == PermissionDecision.DENY:
             return False, "auto_deny"
         if decision == PermissionDecision.ALLOW:

@@ -89,10 +89,7 @@ class SkillLoader:
     def _inside_project(self, path: Path) -> bool:
         if not path.is_relative_to(self._local):
             return True
-        try:
-            return path.resolve().is_relative_to(self._workspace.root)
-        except (OSError, RuntimeError):
-            return False
+        return self._workspace.can_access(path.relative_to(self._workspace.root))
 
     # 按优先级查找 skill 文件；未找到返回 None
     def resolve(self, name: str) -> Skill | None:

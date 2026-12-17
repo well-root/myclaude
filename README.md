@@ -332,11 +332,11 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | `bash`、`write_file` | `ask` |
 | 其他未登记工具（含任务工具、`spawn_agent`、MCP 工具） | `ask` |
 
-权限预判和工具执行共用 `permissions/policy.py` 的 `evaluate()`。预判时向 `PermissionManager.evaluate()` 传入与执行时相同的 `session_id`，即可使用同一组会话和永久决策。判断顺序如下。
+权限预判和工具执行共用 `permissions/policy.py` 的 `evaluate()`。预判时向 `PermissionManager.evaluate()` 传入与执行时相同的 `workspace` 和 `session_id`。
 
-1. 命中 `bash` 拒绝规则、会话拒绝或永久拒绝时，直接拒绝。拒绝优先于已有的允许。
-2. 其余请求按会话允许、永久允许、`bash` 允许规则、工具默认策略决定。显式传入自定义策略表时，表外工具默认询问。
-3. 对本可自动允许的 `bash` 命令，若检测到可能操作工作目录外的路径（绝对路径、`~`、`..`、`$HOME`、盘符等），每次都需询问。已经拒绝的操作仍然拒绝。
+1. 文件工具检查请求路径和解析链接后的真实路径，拒绝越界、敏感路径和存在多个硬链接的普通文件。目录列表隐藏这些条目。保护范围包括 `.env` 及其变体（保留 `.env.example`）、常见私钥、凭据文件、`.ssh`、`.aws`、`.git` 和 MyClaude 权限文件。按名称识别，无法判断任意文件内容是否包含密钥。
+2. 命中 `bash` 拒绝规则或已有拒绝时直接拒绝。其余请求按已有授权、`bash` 允许规则、工具默认策略决定。自定义策略表中未登记的工具默认询问。
+3. 对本可自动允许的 `bash` 命令，检测到敏感路径或目录外操作（绝对路径、`~`、`..`、`$HOME`、盘符等）时每次都需询问。Shell 检查依赖命令文本，无法隔离脚本、变量展开和间接访问。只在可信项目中授予 Shell 永久权限。
 
 - 只有 `ask` 会发起审批。可选决策包括 `allow_once`、`always_allow`、`deny_once`、`always_deny`。
 - 永久决策按工具名写入 `~/.myclaude/policy.toml` 的 `[always]` 表，跨会话生效。单次决策不写入缓存或文件。
@@ -407,6 +407,7 @@ uv run python scripts/s1_selftest.py
 
 - `tests/unit` 覆盖传输层、IPC 广播、任务管理、内置工具、追踪、stdout 渲染与 TUI 渲染。工具重试与结果通知的回归测试在 `tests/unit/test_tool_retry.py`。
 - `tests/unit/test_permission_policy.py` 验证权限预判、实际审批和持久化规则的一致性。
+- `tests/unit/test_sensitive_paths.py` 使用临时目录验证敏感路径、链接和 Shell 审批规则。
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
 

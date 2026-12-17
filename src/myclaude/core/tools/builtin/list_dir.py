@@ -18,7 +18,7 @@ class ListDirTool(WorkspaceTool):
     description = (
         "List the contents of a directory as a tree. "
         "Path must be relative to the current working directory. "
-        "Hidden entries (starting with .) are included. "
+        "Hidden entries are included except for protected paths. "
         f"Maximum depth is {MAX_DEPTH}, maximum total entries is {MAX_ENTRIES}."
     )
     input_schema: dict[str, object] = {
@@ -59,7 +59,8 @@ class ListDirTool(WorkspaceTool):
             if depth > max_depth or count >= MAX_ENTRIES:
                 return
             entries = sorted(
-                directory.iterdir(),
+                (entry for entry in directory.iterdir()
+                 if self.workspace.can_access(entry.relative_to(self.workspace.root))),
                 key=lambda e: (e.is_file(), e.name),
             )
             for i, entry in enumerate(entries):

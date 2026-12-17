@@ -1,23 +1,27 @@
-#给工具类的注册表
 from __future__ import annotations
-from myclaude.core.tools.base import BaseTool
+
+from myclaude.core.tools.base import BaseTool, WorkspaceTool
+from myclaude.core.workspace import Workspace
+
 
 class ToolRegistry:
-    def __init__(self)->None:
-        self._tools:dict[str,BaseTool]={}
-        #工具的注册表,覆盖同一个名字
-    def register(self,tool:BaseTool)->None:
-        self._tools[tool.name]=tool
+    """All tools in a run use one workspace for both permissions and execution."""
 
-        #工具的查找没有就是none
+    def __init__(self, workspace: Workspace | None = None) -> None:
+        self.workspace = workspace
+        self._tools: dict[str, BaseTool] = {}
 
-    def get(self,name:str)->BaseTool | None:
+    def register(self, tool: BaseTool) -> None:
+        if isinstance(tool, WorkspaceTool):
+            if self.workspace is not None and self.workspace != tool.workspace:
+                raise ValueError("tool belongs to a different workspace")
+            self.workspace = tool.workspace
+        self._tools[tool.name] = tool
+
+    def get(self, name: str) -> BaseTool | None:
         return self._tools.get(name)
 
-
-
-    #返回所有的工具表 并且把所有的工具作用返回
-    def tool_schemas(self)->list[dict[str,object]]:
+    def tool_schemas(self) -> list[dict[str, object]]:
         return [
             {
                 "name": tool.name,

@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass,field
 from enum import StrEnum
 from typing import Any
+from myclaude.core.workspace import Workspace, is_sensitive_path
 
 #许可类型
 class PermissionDecision(StrEnum):
@@ -32,7 +33,26 @@ _OUTSIDE_CWD_RE: list[re.Pattern[str]] = [re.compile(p) for p in OUTSIDE_CWD_HEU
 
 # 判断 bash 命令是否命中 outside-cwd 启发式规则
 def matches_outside_cwd(command: str) -> bool:
-    return any(pat.search(command) for pat in _OUTSIDE_CWD_RE)
+    normalized = re.sub(r"""["']""", "", command)
+    return any(pat.search(normalized) for pat in _OUTSIDE_CWD_RE)
+
+
+def _requires_shell_review(command: str) -> bool:
+    if matches_outside_cwd(command):
+        return True
+    # Best effort only. Shell expansion and scripts require a separate sandbox.
+    words = re.split(r"""[\s"'|&;<>()=:,]+""", command)
+    return any(is_sensitive_path(word) or ".." in re.split(r"[/\\]", word)
+               for word in words if word)
+
+
+def blocked_file_request(
+    tool_name: str, params: dict[str, Any], workspace: Workspace | None
+) -> bool:
+    if tool_name not in {"read_file", "write_file", "list_dir"} or "path" not in params:
+        return False
+    path = params["path"]
+    return not isinstance(path, str) or not (workspace or Workspace()).can_access(path)
 
 @dataclass
 class ToolPolicy:
@@ -81,8 +101,11 @@ def evaluate(
     *,
     session_decision: str | None = None,
     persistent_decision: str | None = None,
+    workspace: Workspace | None = None,
 ) -> PermissionDecision:
     """纯决策函数。拒绝优先，目录外检查只收紧自动允许的命令。"""
+    if blocked_file_request(tool_name, params, workspace):
+        return PermissionDecision.DENY
     if policy is None:
         policy = DEFAULT_POLICIES.get(tool_name, UNKNOWN_TOOL_POLICY)
 
@@ -99,6 +122,6 @@ def evaluate(
     ):
         decision = PermissionDecision.ALLOW
 
-    if decision == PermissionDecision.ALLOW and command and matches_outside_cwd(command):
+    if decision == PermissionDecision.ALLOW and command and _requires_shell_review(command):
         return PermissionDecision.ASK
     return decision

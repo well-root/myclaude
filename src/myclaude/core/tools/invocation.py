@@ -18,6 +18,7 @@ from myclaude.core.bus.events import (
 )
 from myclaude.core.events.bus import EventBus
 from myclaude.core.llm.types import ToolCallBlock
+from myclaude.core.permissions.policy import blocked_file_request
 from myclaude.core.tools.base import ToolResult
 from myclaude.core.tools.registry import ToolRegistry
 from myclaude.core.tools.errors import RateLimitedError
@@ -85,13 +86,14 @@ async def invoke_tool(
         session_id:str="",
 )->ToolResult:
     t0=time.monotonic()
+    blocked = blocked_file_request(tool_call.name, tool_call.input, registry.workspace)
 
     await bus.publish(
         ToolCallStartedEvent(
             run_id=run_id,
             tool_use_id=tool_call.id,
             tool_name=tool_call.name,
-            params=dict(tool_call.input),
+            params={} if blocked else dict(tool_call.input),
             ts=_now(),
         )
     )
@@ -99,6 +101,9 @@ async def invoke_tool(
     def elapsed()->int:
         return int((time.monotonic() - t0) * 1000)
 
+    if blocked:
+        return await _fail(bus, run_id, tool_call, "permission_denied",
+                           "Workspace policy forbids access to this path.", elapsed())
 
     tool=registry.get(tool_call.name)
     if tool is None:
@@ -128,6 +133,7 @@ async def invoke_tool(
             params=dict(tool_call.input),
             session_id=session_id,
             event_emitter=_emit_permission,
+            workspace=registry.workspace,
         )
         if allowed:
             if decision not in ("auto_allow",):
@@ -172,6 +178,8 @@ async def invoke_tool(
             result = ToolResult(
                 f"tool timed out after {timeout}s", is_error=True, error_type="timeout"
             )
+        except PermissionError:
+            result = ToolResult("Access denied", is_error=True, error_type="permission_denied")
         except Exception as exc:
             result = ToolResult(str(exc), is_error=True, error_type="runtime_error")
 
