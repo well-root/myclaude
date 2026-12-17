@@ -91,8 +91,10 @@ class SpawnAgentTool(BaseTool):
             session_id:str,
             depth:int=0,
             workspace: Workspace | None = None,
+            stop_requested: asyncio.Event | None = None,
     )->None:
         self._workspace = workspace or Workspace()
+        self._stop_requested = stop_requested
         self._provider = provider
         self._parent_bus = parent_bus
         self._parent_run_id = parent_run_id
@@ -211,7 +213,7 @@ class SpawnAgentTool(BaseTool):
         def _allowed(name: str) -> bool:
             return allowed is None or name in allowed
 
-        registry = ToolRegistry(self._workspace)
+        registry = ToolRegistry(self._workspace, stop_requested=self._stop_requested)
         for tool_type in (ReadFileTool, BashTool, WriteFileTool, ListDirTool):
             t = tool_type(self._workspace)
             if _allowed(t.name):
@@ -239,6 +241,7 @@ class SpawnAgentTool(BaseTool):
                 session_id=self._session_id,
                 depth=self._depth + 1,
                 workspace=self._workspace,
+                stop_requested=registry.stop_requested,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)

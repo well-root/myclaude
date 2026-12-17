@@ -101,6 +101,8 @@ async def invoke_tool(
     def elapsed()->int:
         return int((time.monotonic() - t0) * 1000)
 
+    if registry.stop_requested.is_set():
+        return await _fail(bus, run_id, tool_call, "cancelled", "Client disconnected", elapsed())
     if blocked:
         return await _fail(bus, run_id, tool_call, "permission_denied",
                            "Workspace policy forbids access to this path.", elapsed())
@@ -166,6 +168,10 @@ async def invoke_tool(
     # 只有工具调用本身参与重试。客户端收到最终事件后会关闭工具卡片。
     attempt = 1
     while True:
+        # The owner may have left during approval, event delivery or retry backoff.
+        if registry.stop_requested.is_set():
+            return await _fail(bus, run_id, tool_call, "cancelled", "Client disconnected",
+                               elapsed(), attempt=attempt)
         try:
             result = await asyncio.wait_for(
                 tool.invoke(dict(tool_call.input)), timeout=timeout

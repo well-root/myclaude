@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from myclaude.core.tools.base import BaseTool, WorkspaceTool
 from myclaude.core.workspace import Workspace
 
@@ -7,8 +9,11 @@ from myclaude.core.workspace import Workspace
 class ToolRegistry:
     """All tools in a run use one workspace for both permissions and execution."""
 
-    def __init__(self, workspace: Workspace | None = None) -> None:
+    def __init__(
+        self, workspace: Workspace | None = None, *, stop_requested: asyncio.Event | None = None
+    ) -> None:
         self.workspace = workspace
+        self.stop_requested = stop_requested or asyncio.Event()
         self._tools: dict[str, BaseTool] = {}
 
     def register(self, tool: BaseTool) -> None:

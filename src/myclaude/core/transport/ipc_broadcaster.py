@@ -23,6 +23,7 @@ class Subscription:
     writer:asyncio.StreamWriter
     topics: list[str]
     scope:str
+    owner_session: str | None = None
 
 
 class IpcEventBroadcaster:
@@ -36,13 +37,16 @@ class IpcEventBroadcaster:
             writer: asyncio.StreamWriter,
             topics: list[str],
             scope: str="global",
+            *,
+            owner_session: str | None = None,
     )->str:
         for sub in self.subscriptions:
-            if sub.writer is writer and sub.scope == scope and sub.topics == topics:
+            if (sub.writer is writer and sub.scope == scope and sub.topics == topics
+                    and sub.owner_session == owner_session):
                 return sub.sub_id
         sub_id = f"sub-{uuid.uuid4().hex[:8]}"
         sub = Subscription(
-            sub_id=sub_id, writer=writer, topics=topics, scope=scope
+            sub_id=sub_id, writer=writer, topics=topics, scope=scope, owner_session=owner_session
         )
         self.subscriptions.append(sub)
         return sub_id
@@ -67,9 +71,17 @@ class IpcEventBroadcaster:
         current = tuple(self.subscriptions)
         if event_type in ("run.finished", "subagent.finished", "session.closed"):
             scope = f"session:{session_id}" if event_type == "session.closed" else f"run:{run_id}"
-            self.subscriptions = [sub for sub in current if sub.scope != scope]
+            self.subscriptions = [
+                sub for sub in current
+                if not (
+                    (sub.scope == scope and sub.owner_session in (None, session_id))
+                    or (event_type == "session.closed" and sub.owner_session == session_id)
+                )
+            ]
         delivered = set()
         for sub in current:
+            if sub.owner_session is not None and sub.owner_session != session_id:
+                continue
             if sub.writer in delivered or not self.matches_topic(event_type, sub.topics):
                 continue
             if not self.matches_scope(run_id, sub.scope, session_id):

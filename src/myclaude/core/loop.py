@@ -48,6 +48,10 @@ class AgentLoop:
                 StepStartedEvent(run_id=context.run_id,step=context.step,ts=_now())
             )
 
+            if self.registry.stop_requested.is_set():
+                context.mark_failure("client_disconnected")
+                break
+
             #【plan】 llm
             try:
                 response = await self.provider.chat(
@@ -89,6 +93,10 @@ class AgentLoop:
             # 执行工具，只执行一次；结果作为紧随其后的 user 消息
             if response.stop_reason == "tool_use":
                 for tc in response.tool_calls:
+                    # Preserve valid tool_use/tool_result pairs even for skipped calls.
+                    if self.registry.stop_requested.is_set():
+                        context.add_tool_result(tc.id, "Client disconnected", is_error=True)
+                        continue
                     result = await invoke_tool(
                         self.registry,
                         tc,
@@ -105,6 +113,8 @@ class AgentLoop:
             if response.stop_reason=="end_turn":
                 context.result=response.text or ""
                 context.mark_success()
+            elif self.registry.stop_requested.is_set():
+                context.mark_failure("client_disconnected")
             elif context.step>=context.max_steps:
                 context.mark_failure("more than max_steps")
 

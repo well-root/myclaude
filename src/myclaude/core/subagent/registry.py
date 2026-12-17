@@ -28,6 +28,16 @@ class BackgroundTaskRegistry:
     def all(self)->list[tuple[asyncio.Task[None],ExecutionContext]]:
         return list(self._tasks.values())
 
+    async def cancel_session(self, session_id: str) -> None:
+        """Drop finished results too. A sibling session may use the same run ID."""
+        keys = [key for key in self._tasks if key[0] == session_id]
+        tasks = [self._tasks.pop(key)[0] for key in keys]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     #取消列出的所有日内瓦
     async def cancel_all(self)->None:
         for task,_context in list(self._tasks.values()):

@@ -250,7 +250,7 @@ class AgentRunner:
         allowed:set[str] |None = (set(tool_whitelist) if tool_whitelist is not None else None)
         def _ok(name:str) -> bool:
             return allowed is  None or name in allowed
-        registry = ToolRegistry(workspace)
+        registry = ToolRegistry(workspace, stop_requested=session.stop_requested if session else None)
         for tool in (
             ReadFileTool(workspace),
             BashTool(workspace),
@@ -293,6 +293,7 @@ class AgentRunner:
                         max_steps=max_steps,
                         workspace=workspace,
                         task_registry=self.task_registry,
+                        stop_requested=registry.stop_requested,
                         runs_dir=runs_dir,
                         session_id=session_id,
                         depth=0,

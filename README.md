@@ -93,6 +93,7 @@ Agent 采用 ReAct 循环：模型返回 `tool_use` 就执行工具并回填 `to
 - 主任务和子代理各自记录自己的 `run_id`。子代理继承 `session_id`，通过 `subagent.started` 和 `subagent.finished` 的 `parent_run_id` 关联父任务。日志关闭时解除订阅。普通观察者报错会记入日志，其余观察者继续接收事件。
 - Chat 和 TUI 先创建会话，再通过同一连接订阅 `session:<session_id>`。单次任务把 `event_topics` 随 `agent.run` 发送，服务端在启动前订阅对应的 `run:<run_id>`，任务结束时自动解除订阅。
 - `event.subscribe` 校验会话和运行归属。跨连接的全局监控默认关闭。只有在可信的本地调试环境中，才应给守护进程设置 `MYCLAUDE_ALLOW_GLOBAL_EVENTS=1`，这会允许所有能连接它的客户端显式请求 `global`。全局监控不负责接收审批请求。审批请求无法送达所属客户端时拒绝该次操作。
+- 单次任务订阅同时绑定会话和运行。其他会话即使出现相同的运行 ID，也不能向该订阅投递事件或使它提前失效。
 - RPC 回放 `replay_from_run` 受订阅范围限制，并逐条匹配运行 ID 和主题。已结束的范围仅返回回放结果，`subscriber_id` 为 `null`。同一连接重复订阅相同主题和范围会复用订阅。TUI 的 `--replay` 从本机历史文件读取指定运行，随后创建新会话。历史事件不触发实时审批。
 
 **时序图**
@@ -200,6 +201,8 @@ uv run myclaude core start
 
 - 主代理、后台子代理和嵌套子代理共享所属会话的工作空间。文件工具在该目录下解析相对路径，禁止越界。Shell 通过 `cwd` 指定起始目录，不改变 Core 的当前目录。Shell 仍可运行访问其他路径的命令，需结合审批使用。
 - `session.create` 和 `agent.run` 返回实际绑定的 `workspace_root`。发送消息、读取历史、压缩和关闭会话需使用创建它的连接。后台子代理的结果只允许所属会话读取。
+- 主动关闭或单次任务结束后，会话只读。原连接可以读历史和回放，不能继续发消息、压缩或审批。重复关闭不会重复发送关闭事件。关闭会话会拒绝待审批请求，取消并释放该会话的后台子任务。
+- 连接断开时立即撤销会话归属。已发出的模型请求、工具调用和外部命令可能继续到结束，主任务保留已有结果，不再开始新一轮模型调用、工具操作或重试。收尾后释放内存中的会话和锁，保留磁盘记录。重新连接不会继承原连接的权限。
 - 项目上下文、技能和角色从工作空间的 `.myclaude/` 读取。项目配置中的 `[agent]`、`[llm]` 和 `[compaction]` 随会话加载。连接地址、凭据和日志由守护进程统一管理。主代理和子代理按同一个工作空间查询永久授权。
 - 工作空间代码放在 `src/myclaude/core/workspace.py`，测试放在 `tests/unit/test_workspace*.py`。多项目测试仅使用 pytest 临时目录，测试结束由测试框架清理。
 
@@ -342,7 +345,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 - 永久允许和拒绝保存在用户目录 `~/.myclaude/policies/<SHA-256>.toml` 的 `[always]` 表中。文件名取自规范化后的项目绝对路径，文件内标明项目目录。同一根目录的会话共享决策，父子目录、同名项目和移动后的项目分别授权。单次决策不写入缓存或文件。
 - 升级后重启 Core。旧 `~/.myclaude/policy.toml` 保持原样，仅继承 `[always]` 中的拒绝。旧允许失效，按项目重新审批。Core 不加载仓库提供的授权。撤销某条永久决策时，在对应用户策略文件中移除该工具的条目并重启 Core。
 - 项目策略文件损坏或记录的目录不匹配时，该项目暂停执行工具。若永久决策保存失败，允许仅对本次调用生效，拒绝在当前 Core 进程中继续有效。可检查策略目录的写权限及 Core 日志。
-- 审批默认等待 60 秒，超时按拒绝处理。只有所属会话的连接可以答复，断开时解除该连接的订阅并拒绝仍在等待的审批。
+- 审批默认等待 60 秒，超时按拒绝处理。只有所属会话的连接可以答复。无效选项不会消耗审批请求，已答复或失效的审批不能再次使用。
 
 ---
 
@@ -411,6 +414,7 @@ uv run python scripts/s1_selftest.py
 - `tests/unit` 覆盖传输层、IPC 广播、任务管理、内置工具、追踪、stdout 渲染与 TUI 渲染。工具重试与结果通知的回归测试在 `tests/unit/test_tool_retry.py`。
 - `tests/unit/test_permission_policy.py` 验证权限预判、实际审批和持久化规则的一致性。
 - `tests/unit/test_sensitive_paths.py` 和 `tests/unit/test_project_permissions.py` 使用临时目录验证敏感路径、项目授权和旧策略兼容性。
+- `tests/unit/test_session_access.py` 通过本地双客户端和临时会话目录验证关闭、断线、审批及事件归属。
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
 

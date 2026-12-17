@@ -54,7 +54,7 @@ class SocketServer:
         self._handlers:dict[str,CommandHandler]={}
         self._server: asyncio.AbstractServer | None = None
         self.broadcaster = broadcaster
-        self.on_session_disconnect: Callable[[str], None] | None = None
+        self.on_session_disconnect: Callable[[str], Awaitable[None] | None] | None = None
         self.active_writers:set[asyncio.StreamWriter] = set()
         self.task:set[asyncio.Task[None]] = set()
         self.trace=trace
@@ -111,7 +111,9 @@ class SocketServer:
 
             #最后都要关闭
         finally:
-            owned_sessions = get_connection_sessions()
+            # In-flight handlers inherited the same mutable set. Revoke it before yielding.
+            owned_sessions = tuple(get_connection_sessions())
+            get_connection_sessions().clear()
             _session_ids.reset(token)
             self.active_writers.discard(writer)
 
@@ -119,8 +121,13 @@ class SocketServer:
                 self.broadcaster.unsubscribe(writer)
             writer.close()
             if self.on_session_disconnect is not None:
+                cleanup = []
                 for sid in owned_sessions:
-                    self.on_session_disconnect(sid)
+                    work = self.on_session_disconnect(sid)
+                    if work is not None:
+                        cleanup.append(work)
+                if cleanup:
+                    await asyncio.gather(*cleanup)
             try:
                 await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
 
@@ -155,6 +162,8 @@ class SocketServer:
 
 #解析单行的json-rpc并返回对于的handler将结果返回客户端
     async def _handle_line(self,line:bytes, writer: asyncio.StreamWriter)->None:
+        if writer.is_closing():
+            return
         try:
             raw:Any=json.loads(line)
         except json.JSONDecodeError as e:
@@ -231,6 +240,8 @@ class SocketServer:
         # 将 pydantic 消息序列化为 JSON 行并写入流，随后刷新缓冲区
 
     async def _send(self, writer: asyncio.StreamWriter, msg: BaseModel) -> None:
+        if writer.is_closing():
+            return
         writer.write(msg.model_dump_json().encode()+b"\n")
         await writer.drain()
 

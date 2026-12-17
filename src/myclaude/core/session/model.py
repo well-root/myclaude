@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any,Literal
@@ -20,6 +21,8 @@ class Session:
     run_ids:list[str]=field(default_factory=list)
     workspace: Workspace = field(default_factory=Workspace)
     config: myclaudeconfig | None = field(default=None, repr=False, compare=False)
+    # Runtime only. Child agents share the same stop signal.
+    stop_requested: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 
     #把sessio写成简单的dict
     def to_dict(self) -> dict[str, Any]:

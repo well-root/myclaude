@@ -89,7 +89,7 @@ class SessionManager:
             raise HandlerError(SESSION_BUSY, "session busy")
 
         async with lock:
-            if session.status == "closed":
+            if session.status == "closed" or session.stop_requested.is_set():
                 raise HandlerError(SESSION_CLOSED, "session already closed")
 
             if session.status == "waiting_for_input":
@@ -154,16 +154,12 @@ class SessionManager:
             finally:
                 self._active_runs.pop(sid, None)
 
-            session.updated_at = _now()
-            if session.mode == "one_shot":
-                session.status = "closed"
-                await self._bus.publish(
-                    SessionClosedEvent(
-                        session_id=sid, ts=session.updated_at
-                    )
-                )
+            if session.mode == "one_shot" or session.stop_requested.is_set():
+                await self._finish_close(session)
             else:
+                session.updated_at = _now()
                 session.status = "waiting_for_input"
+                self._store.write_meta(session)
                 await self._bus.publish(
                     SessionWaitingForInputEvent(
                         session_id=sid,
@@ -171,7 +167,6 @@ class SessionManager:
                         ts=session.updated_at,
                     )
                 )
-            self._store.write_meta(session)
             return run_id
 
     async def close(self, sid: str) -> None:
@@ -180,16 +175,42 @@ class SessionManager:
         if lock.locked():
             raise HandlerError(SESSION_BUSY, "session busy")
         async with lock:
-            session.status = "closed"
-            session.updated_at = _now()
-            self._store.write_meta(session)
-            await self._bus.publish(
-                SessionClosedEvent(session_id=sid, ts=session.updated_at)
-            )
+            await self._finish_close(session)
+
+    async def _finish_close(self, session: Session) -> None:
+        if session.status == "closed":
+            return
+        session.stop_requested.set()
+        session.status = "closed"
+        session.updated_at = _now()
+        self._store.write_meta(session)
+        await self._bus.publish(
+            SessionClosedEvent(session_id=session.id, ts=session.updated_at)
+        )
+
+    def request_stop(self, sid: str) -> None:
+        session = self._sessions.get(sid)
+        if session is not None:
+            session.stop_requested.set()
+
+    async def release(self, sid: str) -> None:
+        """Wait for an in-flight turn to persist its results before dropping ownership."""
+        session = self._sessions.get(sid)
+        if session is None:
+            return
+        session.stop_requested.set()
+        async with self._locks[sid]:
+            try:
+                await self._finish_close(session)
+            finally:
+                self._sessions.pop(sid, None)
+                self._locks.pop(sid, None)
 
     # 手动压缩指定 session 的 thread，将摘要持久化写入 thread.jsonl
     async def compact(self, sid: str, focus: str = "") -> Any:
         session = self._get_session(sid)
+        if session.status == "closed" or session.stop_requested.is_set():
+            raise HandlerError(SESSION_CLOSED, "session already closed")
         lock = self._locks[sid]
         if lock.locked():
             raise HandlerError(SESSION_BUSY, "session busy")
@@ -256,9 +277,12 @@ class SessionManager:
         return session is not None and run_id in session.run_ids
 
     def is_live(self, sid: str, run_id: str | None = None) -> bool:
+        session = self._sessions.get(sid)
+        if session is None or session.status == "closed" or session.stop_requested.is_set():
+            return False
         if run_id is not None:
             return self._active_runs.get(sid) == run_id
-        return self._get_session(sid).status != "closed"
+        return True
 
     #去session 不存在的话抛出结构化异常
     def _get_session(self, sid: str) -> Session:

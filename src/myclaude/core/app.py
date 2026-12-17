@@ -5,6 +5,7 @@ import asyncio
 import datetime
 import logging
 import signal
+from collections.abc import Awaitable
 from typing import Any
 import sys
 from pathlib import Path
@@ -31,6 +32,7 @@ from myclaude.core.bus.commands import (
     PermissionRespondResult, PermissionRespondCommand,
 )
 from myclaude.core.bus.envelope import EventPushEnvelope, HandlerError, INVALID_PARAMS
+from myclaude.core.bus.events import SessionClosedEvent
 from myclaude.core.config import get_config, myclaudeconfig
 from myclaude.core.events.bus import EventBus
 from myclaude.core.logging_setup import setup_logging
@@ -72,6 +74,29 @@ class coreAPP:
         self.mcp_manager:McpServerManager|None=None
         self.task_registry:BackgroundTaskRegistry=BackgroundTaskRegistry()
         self.workspace_roots = WorkspaceRoots()
+        self.bus.subscribe(self._on_session_closed)
+
+    async def _on_session_closed(self, event: BaseModel) -> None:
+        if isinstance(event, SessionClosedEvent):
+            await self._cancel_session_work(event.session_id)
+
+    async def _cancel_session_work(self, sid: str) -> None:
+        if self.permission_manager is not None:
+            self.permission_manager.cancel_session(sid)
+        await self.task_registry.cancel_session(sid)
+
+    def disconnect_session(self, sid: str) -> Awaitable[None]:
+        # Signal every session on the socket before awaiting any one of its runs.
+        assert self.sessions is not None
+        self.sessions.request_stop(sid)
+        return self._release_session(sid)
+
+    async def _release_session(self, sid: str) -> None:
+        assert self.sessions is not None
+        try:
+            await self._cancel_session_work(sid)
+        finally:
+            await self.sessions.release(sid)
 
 
     #处理core.ping返回版本
@@ -118,6 +143,9 @@ class coreAPP:
             session = await self.sessions.create(mode, title, workspace=workspace)
         except (ValueError, OSError, RuntimeError) as exc:
             raise HandlerError(INVALID_PARAMS, f"Invalid workspace: {exc}") from exc
+        if get_connection_writer().is_closing():
+            await self.disconnect_session(session.id)
+            raise HandlerError(INVALID_PARAMS, "Connection closed")
         get_connection_sessions().add(session.id)
         return session
 
@@ -139,10 +167,14 @@ class coreAPP:
             assert self.broadcaster is not None
             writer = get_connection_writer()
             if not writer.is_closing():
-                sub_id = self.broadcaster.subscribe(writer, cmd.event_topics, f"run:{run_id}")
+                sub_id = self.broadcaster.subscribe(
+                    writer, cmd.event_topics, f"run:{run_id}", owner_session=session.id
+                )
 
         async def execute() -> None:
             try:
+                if not self.sessions.is_live(session.id):
+                    return
                 await self.sessions.seed_message(session.id, cmd.goal, run_id=run_id)
             finally:
                 if sub_id is not None and self.broadcaster is not None:
@@ -239,7 +271,9 @@ class coreAPP:
         run_id = cmd.scope[4:] if cmd.scope.startswith("run:") else None
         if session_id is not None and not self.sessions.is_live(session_id, run_id):
             return EventSubscriberResult(subscriber_id=None, replayed_count=replayed)
-        sub_id = self.broadcaster.subscribe(writer, cmd.topic, cmd.scope)
+        sub_id = self.broadcaster.subscribe(
+            writer, cmd.topic, cmd.scope, owner_session=session_id
+        )
         return EventSubscriberResult(subscriber_id=sub_id, replayed_count=replayed)
 
     async def replay_events(
@@ -268,7 +302,9 @@ class coreAPP:
         )
         assert self.permission_manager is not None
         request = self.permission_manager.pending.get(cmd.tool_use_id)
-        if request is None or request.session_id not in get_connection_sessions():
+        if (request is None or request.future.done()
+                or request.session_id not in get_connection_sessions()
+                or (self.sessions is not None and not self.sessions.is_live(request.session_id))):
             raise HandlerError(INVALID_PARAMS, "No pending approval on this connection")
         self.permission_manager.respond(cmd.tool_use_id, cmd.decision)
         return PermissionRespondResult()
@@ -338,7 +374,7 @@ class coreAPP:
         )
 
         server = SocketServer(self.config.host, self.config.port,self.broadcaster,trace=self.trace)
-        server.on_session_disconnect = self.permission_manager.cancel_session
+        server.on_session_disconnect = self.disconnect_session
         server.register("core.ping", self._handle_line)
         server.register("agent.run", self.agent_run_handler)
 
