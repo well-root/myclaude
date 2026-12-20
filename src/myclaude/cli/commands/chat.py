@@ -1,36 +1,50 @@
-#让session协议脱离TUI工具
+"""Interactive CLI chat and permission prompts on one Core connection."""
+
 from __future__ import annotations
+
 import asyncio
 import sys
+from concurrent.futures import Future
+from threading import Thread
 from typing import Any
-from myclaude.core.config import myclaudeconfig
-from myclaude.core.transport.socket_client import (
-    IpcError,
-    SocketClient,
-)
 
-_DECISION_MAP: dict[str, str] = {
+from myclaude.core.bus.envelope import INVALID_PARAMS
+from myclaude.core.config import myclaudeconfig
+from myclaude.core.transport.socket_client import IpcError, SocketClient
+
+_DECISION_MAP = {
     "y": "allow_once",
     "a": "always_allow",
     "n": "deny_once",
     "d": "always_deny",
 }
+_HELP = "  y=allow once  a=always allow in project  n=deny once  d=always deny in project"
 
 
 class ChatPrinter:
-    def __init__(self)->None:
-        self._inline=False
-        self.pending_permission_id: str | None = None
+    def __init__(self) -> None:
+        self._inline = False
+        self.pending: dict[str, dict[str, Any]] = {}
+        self.displayed: dict[str, Any] | None = None
+        self.ready = asyncio.Event()
 
-    #若未换行自己补全一个换行的操作
-    def _ensure_newline(self)->None:
+    def _ensure_newline(self) -> None:
         if self._inline:
             print()
-            self._inline=False
+            self._inline = False
 
-    #按照事件类来打印事务消息
-    async def handle(self,event:dict[str, Any]) -> None:
-        t=event.get("type","")
+    def show_next(self) -> None:
+        if self.displayed is not None or not self.pending:
+            return
+        self._ensure_newline()
+        event = self.displayed = next(iter(self.pending.values()))
+        print(f"[permission] {event['tool_name']}  {event.get('param_preview', '')}")
+        print(_HELP, flush=True)
+        self.ready.set()
+
+    async def handle(self, event: dict[str, Any]) -> None:
+        # This callback runs on the socket reader. Never wait for input or an RPC here.
+        t = event.get("type")
         if t == "llm.token":
             print(event.get("token", ""), end="", flush=True)
             self._inline = True
@@ -38,129 +52,129 @@ class ChatPrinter:
             self._ensure_newline()
             print(f"[tool] {event.get('tool_name', '')}")
         elif t == "permission.requested":
+            self.pending.setdefault(event["tool_use_id"], event)
+            self.show_next()
+        elif t in ("permission.granted", "permission.denied", "tool.call_failed"):
+            expired = self.pending.pop(event["tool_use_id"], None)
+            if expired is not None and expired is self.displayed:
+                # An input() already in progress cannot safely be handed to a new request.
+                print("[permission] request expired. Press Enter to continue.", flush=True)
+        elif t in ("session.waiting_for_input", "session.closed"):
             self._ensure_newline()
-            tool_name = str(event.get("tool_name", ""))
-            param_preview = str(event.get("param_preview", ""))
-            tool_use_id = str(event.get("tool_use_id", ""))
-            print(f"[permission] {tool_name}  {param_preview}")
-            print("  y=allow once  a=always allow in project  n=deny once  d=always deny in project")
-            self.pending_permission_id = tool_use_id
-        elif t in ("permission.granted", "permission.denied"):
-            if event.get("tool_use_id") == self.pending_permission_id:
-                self.pending_permission_id = None
+            print("[waiting for input]" if t == "session.waiting_for_input" else "session closed.")
 
-        elif t == "session.waiting_for_input":
-            self._ensure_newline()
-            print("[waiting for input]")
-        elif t == "session.closed":
-            self._ensure_newline()
-            print("session closed.")
 
-    #避免通信堵塞
-async def _readline(prompt:str) -> str:
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, input,prompt)
+async def _readline(prompt: str) -> str:
+    # A blocking console read in the default executor would hold up asyncio.run()
+    # at shutdown if Core disconnected while the user was away.
+    result: Future[str] = Future()
 
-#异步创建 chat session，循环读取输入并发送
+    def read() -> None:
+        if not result.set_running_or_notify_cancel():
+            return
+        try:
+            result.set_result(input(prompt))
+        except (EOFError, KeyboardInterrupt):
+            result.set_exception(EOFError())
+        except Exception as exc:
+            result.set_exception(exc)
 
-async def _chat_async(config:myclaudeconfig)->int:
-    client=SocketClient(config.host,config.port)
+    Thread(target=read, daemon=True, name="chat-input").start()
+    return await asyncio.wrap_future(result)
 
+
+async def _chat_session(client: SocketClient, printer: ChatPrinter) -> None:
+    created = await client.send_workspace_command("session.create", {"mode": "chat"})
+    session_id = created["session_id"]
+    await client.send_command("event.subscribe", {
+        "topic": ["session.*", "run.*", "tool.*", "llm.token", "permission.*"],
+        "scope": f"session:{session_id}",
+    })
+    print(f"[session: {session_id}]")
+    sending = None
     try:
-        await client.connect()
-    except(ConnectionRefusedError,OSError):
-        print(
-            f"error: core not running "
-            f"({config.host}:{config.port})",
-            file=sys.stderr,
-        )
-        return 1
-
-    printer=ChatPrinter()
-    client.on_event(printer.handle)
-    loop_task=asyncio.create_task(client.run_event_loop())
-    session_id:str|None=None
-    try:
-        created = await client.send_workspace_command(
-            "session.create", {"mode": "chat"}
-        )
-        session_id = str(created["session_id"])
-        await client.send_command(
-            "event.subscribe",
-            {
-                "topic": [
-                    "session.*",
-                    "run.*",
-                    "tool.*",
-                    "llm.token",
-                    "permission.*"
-                ],
-                "scope": f"session:{session_id}",
-            },
-        )
-        print(f"[session: {session_id}]")
         while True:
-            try:
-                line=await _readline(">")
-            except(EOFError,KeyboardInterrupt):
-                break
+            if sending is not None and sending.done():
+                await sending
+                sending = None
 
-            content=line.strip()
-            if not content:
+            printer.show_next()
+            if sending is not None and printer.displayed is None:
+                printer.ready.clear()
+                await printer.ready.wait()
                 continue
 
-            # 有待审批的权限请求时，把输入解释为决策而不是聊天消息
-            if printer.pending_permission_id:
+            try:
+                content = (await _readline("> ")).strip()
+            except (EOFError, KeyboardInterrupt):
+                if sending is None and printer.displayed is None:
+                    await client.send_command("session.close", {"session_id": session_id})
+                return
+
+            request = printer.displayed
+            if request is not None:
+                uid = request["tool_use_id"]
+                if printer.pending.get(uid) is not request:
+                    printer.displayed = None
+                    continue
                 decision = _DECISION_MAP.get(content.lower())
                 if decision is None:
-                    print(
-                        "  enter y (allow once), a (always allow in project), "
-                        "n (deny once), d (always deny in project)"
-                    )
+                    print(_HELP)
                     continue
-                tool_use_id = printer.pending_permission_id
-                printer.pending_permission_id = None
+                printer.displayed = None
+                printer.pending.pop(uid)
+                try:
+                    await client.send_command("permission.respond", {
+                        "tool_use_id": uid, "decision": decision,
+                    })
+                except IpcError as exc:
+                    if exc.code != INVALID_PARAMS:
+                        raise
+                    print("[permission] request no longer pending.", file=sys.stderr)
+            elif content:
+                sending = asyncio.create_task(client.send_command(
+                    "session.send_message", {"session_id": session_id, "content": content}
+                ))
+                sending.add_done_callback(lambda _: printer.ready.set())
+    finally:
+        if sending is not None:
+            sending.cancel()
+            await asyncio.gather(sending, return_exceptions=True)
 
-                await client.send_command(
-                    "permission.respond",
-                    {
-                        "tool_use_id": tool_use_id,
-                        "decision": decision,
-                    },
-                )
-                continue  # 关键：不要继续走 session.send_message
 
-            await client.send_command(
-                "session.send_message",
-                {
-                    "session_id": session_id,
-                    "content": content,
-                },
-            )
+async def _chat_async(config: myclaudeconfig) -> int:
+    client = SocketClient(config.host, config.port)
+    try:
+        await client.connect()
+    except OSError:
+        print(f"error: core not running ({config.host}:{config.port})", file=sys.stderr)
+        return 1
 
-    except IpcError as e:
-        print(f"error: {e}", file=sys.stderr)
+    printer = ChatPrinter()
+    client.on_event(printer.handle)
+    reader = asyncio.create_task(client.run_event_loop())
+    session = asyncio.create_task(_chat_session(client, printer))
+    try:
+        done, _ = await asyncio.wait({reader, session}, return_when=asyncio.FIRST_COMPLETED)
+        if reader in done:
+            await reader
+            print("error: connection to core lost", file=sys.stderr)
+            return 1
+        await session
+        return 0
+    except (IpcError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:
-        if session_id is not None:
-            try:
-                await client.send_command(
-                    "session.close", {"session_id": session_id}
-                )
-            except (IpcError, OSError):
-                pass
-        loop_task.cancel()
-        try:
-            await loop_task
-        except asyncio.CancelledError:
-                pass
+        session.cancel()
+        reader.cancel()
+        await asyncio.gather(session, reader, return_exceptions=True)
         await client.close()
-    return 0
 
-#zhi执行chat命令
-def cmd_chat(config:myclaudeconfig)->None:
+
+def cmd_chat(config: myclaudeconfig) -> None:
     try:
-        exit_code=asyncio.run(_chat_async(config))
+        exit_code = asyncio.run(_chat_async(config))
     except KeyboardInterrupt:
-        sys.exit(130)
+        exit_code = 130
     sys.exit(exit_code)

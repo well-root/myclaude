@@ -221,7 +221,7 @@ uv run myclaude core start
 | `myclaude core status` | — | 仅检查端口可达性，打印 `running` / `not running` |
 | `myclaude core stop` | — | 读取 PID 文件并发送终止信号 |
 
-CLI `chat` 的权限按键：`y` 允许一次、`a` 永久允许、`n` 拒绝一次、`d` 永久拒绝。审批待决期间，下一次输入会被当作决策而不是聊天消息。
+CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本项目永久允许、`n` 拒绝一次、`d` 在本项目永久拒绝，再按回车。多个请求按到达顺序逐个显示。无效输入会重新提示，过期答复不会转交给另一个请求。当前任务结束后可发送下一条消息。按 Ctrl+C 退出，断线时由 Core 执行会话清理。
 
 ---
 
@@ -415,6 +415,7 @@ uv run python scripts/s1_selftest.py
 - `tests/unit/test_permission_policy.py` 验证权限预判、实际审批和持久化规则的一致性。
 - `tests/unit/test_sensitive_paths.py` 和 `tests/unit/test_project_permissions.py` 使用临时目录验证敏感路径、项目授权和旧策略兼容性。
 - `tests/unit/test_session_access.py` 通过本地双客户端和临时会话目录验证关闭、断线、审批及事件归属。
+- `tests/unit/test_cli_chat.py` 验证 CLI 交互审批、超时和退出。
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
 
