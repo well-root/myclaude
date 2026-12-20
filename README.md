@@ -153,7 +153,7 @@ ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
 MYCLAUDE_LLM_DEFAULT_MODEL=deepseek-flash
 ```
 
-`ANTHROPIC_API_KEY` 是实际调用模型的必要条件；守护进程本身可以在没有 key 的情况下启动（provider 惰性创建），但 run 或 `/compact` 会失败。
+`ANTHROPIC_API_KEY` 是实际调用模型的必要条件。Core 可以在没有密钥时启动。缺少密钥时，本轮任务以 `missing_api_key` 结束，`/compact` 返回模型不可用错误，Core 和其他会话仍可使用。配置好密钥后需重启 Core。
 
 `core start` 从启动目录加载守护进程的 `.env`。其他项目连接时不会把它们的 `.env` 合并到守护进程环境中。
 
@@ -415,7 +415,7 @@ uv run python scripts/s1_selftest.py
 - `tests/unit/test_permission_policy.py` 验证权限预判、实际审批和持久化规则的一致性。
 - `tests/unit/test_sensitive_paths.py` 和 `tests/unit/test_project_permissions.py` 使用临时目录验证敏感路径、项目授权和旧策略兼容性。
 - `tests/unit/test_session_access.py` 通过本地双客户端和临时会话目录验证关闭、断线、审批及事件归属。
-- `tests/unit/test_cli_chat.py` 验证 CLI 交互审批、超时和退出。
+- `tests/unit/test_cli_chat.py` 验证 CLI 交互审批、超时和退出。 `tests/unit/test_provider_failures.py` 验证模型配置错误、单次任务失败和 Core 存活。
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
 

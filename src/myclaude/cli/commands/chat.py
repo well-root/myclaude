@@ -8,6 +8,7 @@ from concurrent.futures import Future
 from threading import Thread
 from typing import Any
 
+from myclaude.cli.commands import report_run_failure
 from myclaude.core.bus.envelope import INVALID_PARAMS
 from myclaude.core.config import myclaudeconfig
 from myclaude.core.transport.socket_client import IpcError, SocketClient
@@ -59,6 +60,9 @@ class ChatPrinter:
             if expired is not None and expired is self.displayed:
                 # An input() already in progress cannot safely be handed to a new request.
                 print("[permission] request expired. Press Enter to continue.", flush=True)
+        elif t == "run.finished" and event.get("status") == "failed":
+            self._ensure_newline()
+            report_run_failure(event.get("reason"))
         elif t in ("session.waiting_for_input", "session.closed"):
             self._ensure_newline()
             print("[waiting for input]" if t == "session.waiting_for_input" else "session closed.")

@@ -18,7 +18,7 @@ from myclaude.core.context import ExecutionContext
 from myclaude.core.events.bus import EventBus, EventHandler
 from myclaude.core.events.writer import EventWriter
 from myclaude.core.llm.base import LLMProvider
-from myclaude.core.llm.provider import AnthropicProvider
+from myclaude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from myclaude.core.loop import AgentLoop
 from myclaude.core.memory.loader import load_context_file
 from myclaude.core.permissions import PermissionManager
@@ -191,6 +191,8 @@ class AgentRunner:
                                 )
                 await loop.run(context)
 
+            except MissingApiKeyError:
+                context.mark_failure("missing_api_key")
             except asyncio.CancelledError:
                 cancelled = True
                 if not context.is_done():

@@ -28,13 +28,16 @@ _MODEL_CONTEXT_WINDOWS:dict[str,int]={
 def _context_window(model:str)->int:
     return _MODEL_CONTEXT_WINDOWS.get(model,200_000)
 
+class MissingApiKeyError(RuntimeError):
+    """The current request cannot construct its model client."""
+
+
 class AnthropicProvider:
-    #初始化客户端 跳过apikey去检验
     def __init__(self,model:str,client:Any=None)->None:
         if client is None:
             api_key=os.environ.get("ANTHROPIC_API_KEY")
-            if not api_key:
-                raise SystemExit("Please set an environment variable ANTHROPIC_API_KEY")
+            if not api_key or not api_key.strip():
+                raise MissingApiKeyError("ANTHROPIC_API_KEY is not configured")
             self._client:Any=anthropic.AsyncAnthropic(api_key=api_key)
 
         else:

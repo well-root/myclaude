@@ -6,6 +6,7 @@ import sys
 import time
 from pydantic import BaseModel
 from typing import Any
+from myclaude.cli.commands import report_run_failure
 from myclaude.core.config import myclaudeconfig
 from myclaude.core.transport.socket_client import IpcError, SocketClient
 
@@ -61,6 +62,8 @@ class StdoutPrinter:
             print(f"[step {event.get('step')}] done")
 
         elif t == "run.finished":
+            if event.get("status") == "failed":
+                report_run_failure(event.get("reason"))
             elapsed = time.monotonic() - self.run_start
             print(
                 f"[run] {event.get('status')}  "
