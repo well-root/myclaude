@@ -92,9 +92,11 @@ class SpawnAgentTool(BaseTool):
             depth:int=0,
             workspace: Workspace | None = None,
             stop_requested: asyncio.Event | None = None,
+            include_payload: bool = False,
     )->None:
         self._workspace = workspace or Workspace()
         self._stop_requested = stop_requested
+        self._include_payload = include_payload
         self._provider = provider
         self._parent_bus = parent_bus
         self._parent_run_id = parent_run_id
@@ -177,7 +179,7 @@ class SpawnAgentTool(BaseTool):
     ) -> None:
         run_id = context.run_id
         path = self._runs_dir / run_id / "events.jsonl"
-        async with EventWriter(path, run_id=run_id) as writer:
+        async with EventWriter(path, run_id=run_id, include_payload=self._include_payload) as writer:
             writer.subscribe(bus)
             await bus.publish(SubagentStartedEvent(
                 run_id=run_id, parent_run_id=self._parent_run_id,
@@ -242,6 +244,7 @@ class SpawnAgentTool(BaseTool):
                 depth=self._depth + 1,
                 workspace=self._workspace,
                 stop_requested=registry.stop_requested,
+                include_payload=self._include_payload,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)
@@ -302,6 +305,3 @@ class AgentResultTool(BaseTool):
                 error_type="runtime_error",
             )
         return ToolResult(content=context.result or "Subagent completed with no text result.")
-
-
-

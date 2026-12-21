@@ -35,7 +35,7 @@ def truncate_tool_results(
                     block = dict(block)
                     block["content"] = (
                             text[:keep]
-                            + f"\n[... {omitted} chars omitted. Full output in run events.]"
+                            + f"\n[... {omitted} chars omitted. Original result in session history.]"
                     )
             new_blocks.append(block)
         result.append({**msg, "content": new_blocks})

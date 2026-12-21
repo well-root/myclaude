@@ -17,7 +17,7 @@ def _now()->str:
 
 class TracingProvider:
     #写入完整的IO
-    def __init__(self, inner:LLMProvider,trace:TraceWriter,*,include_payload:bool=True)->None:
+    def __init__(self, inner:LLMProvider,trace:TraceWriter,*,include_payload:bool=False)->None:
         self.inner=inner
         self.trace=trace
         self.include_payload=include_payload
@@ -106,6 +106,3 @@ class TracingProvider:
         )
 
         return result
-
-
-

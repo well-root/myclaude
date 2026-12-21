@@ -56,7 +56,7 @@ Agent 采用 ReAct 循环：模型返回 `tool_use` 就执行工具并回填 `to
 
 **🔍 可观测性**
 
-- NDJSON 全链路追踪：IPC 命令与推送、总线事件、LLM 请求/响应与耗时，默认写入 `~/.myclaude/traces/daemon.jsonl`。
+- NDJSON 记录 IPC、总线事件和模型调用的元数据与耗时。默认写入 `~/.myclaude/traces/daemon.jsonl`，单文件 10 MiB，保留 5 份备份。默认关闭正文追踪。
 - `myclaude trace` 按 run / layer / direction 过滤，支持 `--follow` 实时跟随。
 - TUI 展示流式 Markdown、可展开的工具卡片、子代理缩进输出、token 用量与上下文水位条。
 
@@ -258,7 +258,8 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 ```
 
 - 设置 `MYCLAUDE_CONFIG` 时只加载该文件。
-- 否则依次加载 `~/.myclaude/config.toml`，再加载 `./.myclaude/config.toml`（项目配置覆盖全局）。
+- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪从用户配置读取。
+- 项目 `.env` 仅补充模型配置、日志级别与格式、步数、审批超时和压缩参数。配置文件路径、工作空间范围、全局事件、连接地址与追踪等请通过启动环境或可信用户配置设置。
 - 仓库根目录的 `config.toml` **不会自动加载**；需要时设置 `MYCLAUDE_CONFIG=config.toml`，或复制到 `~/.myclaude/config.toml`。
 - 未知的顶层键或已知表内的未知键会直接报错退出。
 
@@ -283,7 +284,9 @@ default_model = "deepseek-flash"
 [trace]
 enabled = true
 file = "~/.myclaude/traces/daemon.jsonl"
-include_llm_payload = true
+include_llm_payload = false
+max_bytes = 10485760
+backups = 5
 
 [permission]
 timeout_s = 60.0                      # 0 表示一直等待
@@ -309,7 +312,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | `MYCLAUDE_LLM_DEFAULT_MODEL` | 默认模型名 |
 | `MYCLAUDE_TRACE_ENABLED` | 是否开启追踪 |
 | `MYCLAUDE_TRACE_FILE` | 追踪文件路径 |
-| `MYCLAUDE_TRACE_INCLUDE_LLM_PAYLOAD` | 是否记录完整 LLM 载荷 |
+| `MYCLAUDE_TRACE_INCLUDE_LLM_PAYLOAD` | 是否记录经过脱敏的请求、响应和事件正文，默认关闭 |
 | `MYCLAUDE_PERMISSION_TIMEOUT_S` | 审批超时秒数，`0` 表示无限等待 |
 | `MYCLAUDE_COMPACT_THRESHOLD` | 自动压缩阈值（0..1） |
 | `MYCLAUDE_COMPACT_TOOL_LIMIT` / `MYCLAUDE_COMPACT_TOOL_KEEP` | 工具结果截断预算 |
@@ -354,7 +357,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | 路径 | 用途 |
 |---|---|
 | `~/.myclaude/config.toml` | 全局配置 |
-| `./.myclaude/config.toml` | 项目配置（覆盖全局） |
+| `./.myclaude/config.toml` | 项目级参数，覆盖范围见加载优先级 |
 | `~/.myclaude/logs/core.log` | 守护进程日志（10 MB × 5 轮转） |
 | `~/.myclaude/logs/tui.log` | TUI 日志（5 MB × 3 轮转） |
 | `~/.myclaude/traces/daemon.jsonl` | 默认追踪文件 |

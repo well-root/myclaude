@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging
 import logging.handlers
+from myclaude.core.trace.privacy import SafeFormatter
 import sys
 from pathlib import Path
 from myclaude.core.config import myclaudeconfig
@@ -17,7 +18,7 @@ def setup_logging(config: myclaudeconfig) -> None:
     #当提供了默认参数时，如果属性不存在，则返回该默认值
     level=getattr(logging,config.logging.level.upper(),logging.INFO)
     fmt=_JSON_FMT if config.logging.format=='json' else _TEXT_FMT
-    formatter=logging.Formatter(fmt,datefmt="%Y-%m-%dT%H:%M:%S")
+    formatter=SafeFormatter(fmt,datefmt="%Y-%m-%dT%H:%M:%S")
 
     root=logging.getLogger()
     root.setLevel(level)
@@ -38,4 +39,3 @@ def setup_logging(config: myclaudeconfig) -> None:
         )
         file_handler.setFormatter(formatter)
         root.addHandler(file_handler)
-

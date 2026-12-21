@@ -129,6 +129,16 @@ async def test_disconnect_while_reading_exits_without_waiting_for_enter(console,
     assert await asyncio.wait_for(chat._chat_async(console.config), 2) == 1
 
 
+async def test_cli_import_does_not_load_model_sdk():
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-B", "-c",
+        "import sys, myclaude.cli.main; assert 'anthropic' not in sys.modules",
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, errors = await proc.communicate()
+    assert proc.returncode == 0, errors
+
+
 @pytest.mark.parametrize("disconnect", [False, True])
 async def test_real_chat_process_reads_stdin_and_exits(console, disconnect):
     env = dict(os.environ, MYCLAUDE_HOST=console.config.host, MYCLAUDE_PORT=str(console.config.port))

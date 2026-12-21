@@ -1,9 +1,11 @@
 #llm协议的
 from __future__ import annotations
 
-from typing import Protocol
-from myclaude.core.events.bus import EventBus
+from typing import TYPE_CHECKING, Protocol
 from myclaude.core.llm.types import LLMResponse
+
+if TYPE_CHECKING:
+    from myclaude.core.events.bus import EventBus
 
 class LLMProvider(Protocol):
     #流失调用

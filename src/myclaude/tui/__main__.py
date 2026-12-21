@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import logging
 import logging.handlers
+from myclaude.core.trace.privacy import SafeFormatter
 import os
 from pathlib import Path
 
@@ -25,7 +26,7 @@ def _setup_logging(level: str) -> None:
         encoding="utf-8",
     )
     handler.setFormatter(
-        logging.Formatter(
+        SafeFormatter(
             'level=%(levelname)s ts=%(asctime)s '
             'source=%(name)s msg="%(message)s"',
             datefmt="%Y-%m-%dT%H:%M:%S",

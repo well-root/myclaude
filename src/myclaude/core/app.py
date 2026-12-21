@@ -102,7 +102,7 @@ class coreAPP:
     #处理core.ping返回版本
     async def ping_handler(self,params:dict[str, Any]) -> PongResult:
         client=params.get("client","unknown")
-        logger.debug("ping from %s", client)
+        logger.debug("ping received")
         return PongResult(
             server_version=myclaude.__version__,
             uptime_ms=int(
@@ -326,7 +326,8 @@ class coreAPP:
 
         if self.config.trace.enabled:
             trace_path = Path(self.config.trace.trace_file).expanduser()
-            self.trace = TraceWriter(trace_path)
+            self.trace = TraceWriter(trace_path, include_payload=self.config.trace.include_llm_payload,
+                                     max_bytes=self.config.trace.max_bytes, backups=self.config.trace.backups)
             await self.trace.start()
             self.bus.subscribe(self._trace_event_handler)
         self.broadcaster=IpcEventBroadcaster(trace=self.trace)
@@ -400,7 +401,7 @@ class coreAPP:
         )
         addr=await server.start()
         logger.info("myclaude-core %s listening addr=%s", myclaude.__version__, addr)
-        logger.info("config: %s", self.config)
+        logger.info("trace enabled=%s", self.config.trace.enabled)
 
         loop = asyncio.get_running_loop()
         shutdown = asyncio.Event()

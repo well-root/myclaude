@@ -2,7 +2,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import os
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 import tomllib
 from dataclasses import dataclass,field
 from typing import Any
@@ -32,7 +32,9 @@ class LlmConfig:
 class TraceConfig:
     trace_file: str = _DEFAULT_TRACE_FILE
     enabled:bool=True
-    include_llm_payload:bool=True
+    include_llm_payload: bool = False
+    max_bytes: int = 10485760
+    backups: int = 5
 
 
 #定义loggingconfig
@@ -84,10 +86,20 @@ class myclaudeconfig:
 
 
 
-#默认值 → TOML → .env → 系统环境变量
+# Only documented project options may enter the daemon environment. In
+# particular, Windows environment names are case-insensitive.
+_DOTENV_KEYS = {
+    "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "MYCLAUDE_LLM_DEFAULT_MODEL",
+    "MYCLAUDE_LOG_LEVEL", "MYCLAUDE_LOG_FORMAT", "MYCLAUDE_MAX_STEPS",
+    "MYCLAUDE_PERMISSION_TIMEOUT_S", "MYCLAUDE_COMPACT_THRESHOLD",
+    "MYCLAUDE_COMPACT_TOOL_LIMIT", "MYCLAUDE_COMPACT_TOOL_KEEP",
+}
+
+
 def get_config()->myclaudeconfig:
-    # .env 必须在读取 MYCLAUDE_CONFIG 之前加载，以便 .env 中的 MYCLAUDE_CONFIG 能影响 TOML 路径
-    load_dotenv(".env",override=False)
+    for key, value in dotenv_values(".env").items():
+        if value is not None and key in _DOTENV_KEYS:
+            os.environ.setdefault(key, value)
     return _read_config(Workspace())
 
 
@@ -112,13 +124,16 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
             workspace.resolve_path(".myclaude/config.toml"),
         ]
 
-    for config_path in config_paths:
+    for position, config_path in enumerate(config_paths):
         if config_path.is_file():
             try:
                 with open(config_path, "rb") as f:
                     data = tomllib.load(f)
             except tomllib.TOMLDecodeError as e:
                 raise SystemExit(f"Config parse error({config_path}): {e}") from e
+            if position:
+                for section in ("core", "logging", "trace"):
+                    data.pop(section, None)
             _apply_toml(config, data)
     _apply_env(config)
     return config
@@ -198,7 +213,7 @@ def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
         if not isinstance(trace, dict):
             raise SystemExit("Config error: [trace] must be a table")
         unknown_trace = set(trace.keys()) - {
-            "enabled", "file", "include_llm_payload"
+            "enabled", "file", "include_llm_payload", "max_bytes", "backups"
         }
         if unknown_trace:
             raise SystemExit(
@@ -206,6 +221,11 @@ def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
                 + ", ".join(sorted(unknown_trace))
             )
 
+        for key in ("max_bytes", "backups"):
+            if key in trace:
+                if type(trace[key]) is not int or trace[key] < 1:
+                    raise SystemExit(f"Config error: trace.{key} must be a positive integer")
+                setattr(config.trace, key, trace[key])
         if "enabled" in trace:
             val = trace["enabled"]
             if not isinstance(val, bool):

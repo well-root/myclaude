@@ -135,7 +135,8 @@ class AgentRunner:
         #每次run就保存一个独立的.tasks目录
         task_manager = TaskManager(run_path / ".tasks")
 
-        async with EventWriter(run_path / "events.jsonl", run_id=run_id) as writer:
+        async with EventWriter(run_path / "events.jsonl", run_id=run_id,
+                               include_payload=self.config.trace.include_llm_payload) as writer:
             writer.subscribe(bus)
             await bus.publish(RunStartedEvent(run_id=run_id,goal=goal,ts=_now(),))
             cancelled=False
@@ -296,6 +297,7 @@ class AgentRunner:
                         workspace=workspace,
                         task_registry=self.task_registry,
                         stop_requested=registry.stop_requested,
+                        include_payload=self.config.trace.include_llm_payload,
                         runs_dir=runs_dir,
                         session_id=session_id,
                         depth=0,

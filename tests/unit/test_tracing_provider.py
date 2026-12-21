@@ -63,11 +63,11 @@ def _read(path):
 @pytest.mark.asyncio
 async def test_records_both_directions(tmp_path) -> None:
     path = tmp_path / "daemon.jsonl"
-    writer = TraceWriter(path)
+    writer = TraceWriter(path, include_payload=True)
     await writer.start()
 
     inner = FakeProvider()
-    provider = TracingProvider(inner, writer)
+    provider = TracingProvider(inner, writer, include_payload=True)
     response = await provider.chat(
         messages=[{"role": "user", "content": "hi"}],
         tool_schemas=[{"name": "bash"}],
@@ -96,10 +96,10 @@ async def test_records_both_directions(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_payload_snapshot_survives_mutation(tmp_path) -> None:
     path = tmp_path / "daemon.jsonl"
-    writer = TraceWriter(path)
+    writer = TraceWriter(path, include_payload=True)
     await writer.start()
 
-    provider = TracingProvider(FakeProvider(), writer)
+    provider = TracingProvider(FakeProvider(), writer, include_payload=True)
     messages = [{"role": "user", "content": "original"}]
     await provider.chat(
         messages=messages,
@@ -119,7 +119,7 @@ async def test_payload_snapshot_survives_mutation(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_include_payload_false_only_summary(tmp_path) -> None:
     path = tmp_path / "daemon.jsonl"
-    writer = TraceWriter(path)
+    writer = TraceWriter(path, include_payload=True)
     await writer.start()
 
     provider = TracingProvider(

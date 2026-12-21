@@ -38,7 +38,9 @@ async def test_overlapping_sessions_keep_logs_and_extra_handlers_separate(tmp_pa
         async def record(event):
             local[name].append(event.run_id)
 
-        return AgentRunner(myclaudeconfig(), bus=bus, provider=Provider(), extra_handlers=[record])
+        config = myclaudeconfig()
+        config.trace.include_llm_payload = True  # Check isolation of explicitly logged tokens.
+        return AgentRunner(config, bus=bus, provider=Provider(), extra_handlers=[record])
 
     bus.subscribe(observe)
     manager = SessionManager(store, lambda: runner("a"), bus)

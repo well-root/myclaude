@@ -22,7 +22,7 @@ def _record(kind: str = "event") -> TraceRecord:
 @pytest.mark.asyncio
 async def test_emit_writes_ndjson_in_order(tmp_path) -> None:
     path = tmp_path / "traces" / "daemon.jsonl"
-    writer = TraceWriter(path)
+    writer = TraceWriter(path, include_payload=True)
     await writer.start()
 
     writer.emit(_record("a"))
@@ -39,7 +39,7 @@ async def test_emit_writes_ndjson_in_order(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_stop_drains_queue_before_cancel(tmp_path) -> None:
     path = tmp_path / "daemon.jsonl"
-    writer = TraceWriter(path)
+    writer = TraceWriter(path, include_payload=True)
     await writer.start()
 
     for _ in range(50):
@@ -54,7 +54,7 @@ async def test_stop_drains_queue_before_cancel(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_start_is_idempotent(tmp_path) -> None:
     path = tmp_path / "daemon.jsonl"
-    writer = TraceWriter(path)
+    writer = TraceWriter(path, include_payload=True)
 
     await writer.start()
     await writer.start()
