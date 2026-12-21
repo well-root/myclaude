@@ -18,6 +18,7 @@ class ExecutionContext:
     max_steps:int
     prefill_messages: list[dict[str, Any]] = field(default_factory=list)
     session_notes: str = ""
+    summary: tuple[str, int] | None = None
     messages:list[dict[str, Any]] = field(default_factory=list)
     status:str = "running" # or suceess falid
     step:int = 0
@@ -101,5 +102,3 @@ class ExecutionContext:
     def mark_failure(self,reason:str) -> None:
         self.status = "failed"
         self.reason=reason
-
-

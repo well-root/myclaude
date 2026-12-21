@@ -104,7 +104,7 @@ class AgentRunner:
         config = session.config if session and session.config else self.config
         if session is not None and store is not None:
             run_path=store.runs_dir(session.id) / run_id
-            history = store.read_messages(
+            history = store.read_context(
                 session.id, compaction=session.config.compaction if session.config else None
             )
             notes=store.read_notes(session.id)
@@ -229,13 +229,17 @@ class AgentRunner:
                 )
             )
 
-            # 只写回本轮新增的 assistant / tool_result 消息
             if session is not None and store is not None:
-                store.append_messages(
-                    session.id,
-                    context.new_messages,
-                    run_id=run_id,
-                )
+                messages = context.new_messages
+                if context.summary:
+                    summary, covered = context.summary
+                    store.append_messages(session.id, messages[:covered], run_id)
+                    messages = messages[covered:]
+                    try:
+                        store.save_summary(session.id, summary)
+                    except OSError:
+                        logger.warning("Summary checkpoint unavailable, keeping full history")
+                store.append_messages(session.id, messages, run_id)
 
         if cancelled:
             raise asyncio.CancelledError()
@@ -323,6 +327,3 @@ class AgentRunner:
                     registry.register(mcp_tool)
 
         return registry
-
-
-

@@ -760,7 +760,7 @@ class MyClaudeTuiApp(App[None]):
             await self.action_stop()
             return
         # /compact [focus]：手动压缩当前 session，focus 传给摘要 prompt
-        if content.startswith("/compact"):
+        if content.split(maxsplit=1)[0] == "/compact":
             event.text_area.text = ""
             focus = content[len("/compact"):].strip()
             if (

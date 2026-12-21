@@ -149,6 +149,16 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter) -> None:
                         continue
                     await sending
                     sending = None
+                if content.split(maxsplit=1)[0] == "/compact":
+                    try:
+                        summary = await client.send_command("session.compact", {
+                            "session_id": session_id, "focus": content[len("/compact"):].strip(),
+                        })
+                        print(f"[compacted] summary={summary['summary_tokens']} tokens, "
+                              f"estimated savings={summary['saved_tokens']} tokens")
+                    except IpcError as exc:
+                        print(f"error: compact failed ({exc})", file=sys.stderr)
+                    continue
                 sending = asyncio.create_task(client.send_command(
                     "session.send_message", {"session_id": session_id, "content": content}
                 ))

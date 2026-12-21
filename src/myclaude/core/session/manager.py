@@ -224,7 +224,7 @@ class SessionManager:
                 self._sessions.pop(sid, None)
                 self._locks.pop(sid, None)
 
-    # 手动压缩指定 session 的 thread，将摘要持久化写入 thread.jsonl
+    # 手动压缩只更新摘要，保留完整的 thread.jsonl。
     async def compact(self, sid: str, focus: str = "") -> Any:
         session = self._get_session(sid)
         if session.status == "closed" or session.stop_requested.is_set():
@@ -252,7 +252,7 @@ class SessionManager:
             from myclaude.core.bus.commands import SessionCompactResult
             from myclaude.core.compact.compactor import Compactor
 
-            messages = await self.get_history(sid)
+            messages = self._store.read_context(sid, compaction=session.config.compaction if session.config else None)
             compactor = Compactor(
                 self._bus,
                 self._store.session_dir(sid),
@@ -270,13 +270,7 @@ class SessionManager:
                 )
             # 手动压缩同样留一份摘要，方便事后审计
             compactor.write_summary(result.summary_text)
-            self._store.write_compacted(sid, [
-                {"role": "user", "content": result.summary_text},
-                {
-                    "role": "assistant",
-                    "content": "Understood, I'll continue from this summary.",
-                },
-            ])
+            self._store.save_summary(sid, result.summary_text)
             return SessionCompactResult(
                 summary_tokens=result.summary_tokens,
                 saved_tokens=max(

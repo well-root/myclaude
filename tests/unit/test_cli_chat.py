@@ -96,6 +96,23 @@ async def test_approval_during_send_is_fifo_and_never_sent_as_chat(console, tmp_
     assert output.index("first.txt") < output.index("second.txt")
 
 
+async def test_compact_is_an_rpc_and_the_chat_continues(console, monkeypatch, capsys):
+    requests = []
+
+    async def compact(params):
+        requests.append(params)
+        return {"summary_tokens": 5, "saved_tokens": 123}
+
+    console.server.register("session.compact", compact)
+    monkeypatch.setattr(chat.sys.stdin, "isatty", lambda: False)
+    supply(monkeypatch, "first", "/compact keep open tasks", "next")
+    assert await asyncio.wait_for(chat._chat_async(console.config), 5) == 0
+    assert console.messages == ["first", "next"]
+    assert len(requests) == 1 and requests[0]["session_id"]
+    assert requests[0]["focus"] == "keep open tasks"
+    assert "123" in capsys.readouterr().out
+
+
 async def test_expired_approval_does_not_become_a_message(console, monkeypatch):
     console.permissions.timeout_s = 0.2
 

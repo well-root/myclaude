@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from myclaude.core.bus.events import ContextCompactedEvent
 from myclaude.core.events.bus import EventBus
+from myclaude.core.trace.privacy import redact
 
 if TYPE_CHECKING:
     from myclaude.core.context import ExecutionContext
@@ -39,15 +40,14 @@ For each file that was created or modified: path, a one-line description of its 
 Ordered list of what still needs to be done to complete the original goal.
 
 ## 6. Critical Data
-Any values the next LLM needs verbatim: IDs, tokens, exact error messages, config values \
-discovered during the run.
+Keep relevant identifiers, error messages and non-sensitive settings. Never copy \
+credentials, private keys or passwords. Refer to their configuration names only.
 
 Be concise. Omit reasoning steps and intermediate attempts. Keep conclusions.\
 """
 
 
-#_COMPACT_PROMPT = “”“ 你正在将代理对话压缩成切换摘要。另一个大型语言模型实例会从你的摘要中继续完成此任务——使其完整。用以下六个部分结构化你的回复：## 1。原始目标 第一句描述用户要求代理完成的任务。## 2.已完成步骤的项目符号列表。具体说明（文件路径、执行命令、决策）。## 3.运行过程中学到的关键约束与发现 影响未来决策的关键事实  （例如，API限制、文件格式、用户偏好在对话中提及）。## 4.当前文件状态 对于每个创建或修改的文件：路径，其当前状态的一行描述。## 5.剩余待办事项 完成原始目标的顺序清单。## 6.关键数据 下一个大型语言模型需要的任意值：ID、令牌、精确错误消息、配置值 在运行过程中发现的。
-#简明扼要。省略推理步骤和中间尝试。保留结论。
+# 六段交接摘要保留目标、进度、约束、文件状态、待办与必要的非敏感标识。
 
 #返回当前事件简单的时间戳字符
 def _ts_compact() -> str:
@@ -82,7 +82,8 @@ class Compactor:
         if result is None:
             return None
 
-        # 自动压缩只改当前 run 的内存 messages，不碰 thread.jsonl
+        # Persist the offset only after the covered tool results are durable.
+        context.summary = (result.summary_text, len(context.new_messages))
         context.messages = [
             {"role": "user", "content": result.summary_text},
             {"role": "assistant", "content": "Understood, I'll continue from this summary."},
@@ -122,10 +123,10 @@ class Compactor:
             len(str(m.get("content", ""))) for m in messages
         ) // 4
 
-        history_text = _messages_to_text(messages)
+        history_text = redact(_messages_to_text(messages))
         prompt = _COMPACT_PROMPT
         if focus.strip():
-            prompt += f"\n\nIMPORTANT: Pay special attention to: {focus.strip()}"
+            prompt += f"\n\nIMPORTANT: Pay special attention to: {redact(focus.strip())}"
 
         compress_request: list[dict[str, object]] = [
             {"role": "user", "content": f"{prompt}\n\n---\n\n{history_text}"}
@@ -146,8 +147,8 @@ class Compactor:
             logger.exception("compactor: LLM call failed, skipping compaction")
             return None
 
-        summary_text = response.text.strip()
-        if not summary_text:
+        summary_text = redact(response.text.strip())
+        if response.stop_reason != "end_turn" or not summary_text:
             logger.warning("compactor: LLM returned empty summary, skipping compaction")
             return None
 
@@ -201,8 +202,3 @@ def _messages_to_text(messages: list[dict[str, Any]]) -> str:
                     )
             parts.append(f"[{role}]\n" + "\n".join(blocks))
     return "\n\n".join(parts)
-
-
-
-
-

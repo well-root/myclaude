@@ -317,7 +317,7 @@ class coreAPP:
         self.permission_manager.respond(cmd.tool_use_id, cmd.decision)
         return PermissionRespondResult()
 
-    # 手动压缩 session thread，将摘要持久化写入 thread.jsonl
+    # 手动压缩保存独立的摘要，保留原始对话。
     async def session_compact_handler(
             self, params: dict[str, Any]
     ) -> SessionCompactResult:

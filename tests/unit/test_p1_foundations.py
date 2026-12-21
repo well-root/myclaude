@@ -10,6 +10,8 @@ from myclaude.core.events import EventBus
 from myclaude.core.llm.provider import AnthropicProvider
 from myclaude.core.llm.types import LLMResponse, ToolCallBlock, UsageStats
 from myclaude.core.loop import AgentLoop
+from myclaude.core.runner import AgentRunner
+from myclaude.core.session import SessionManager, SessionStore
 from myclaude.core.tools import ToolRegistry
 from myclaude.core.trace.record import TraceRecord
 from myclaude.core.trace.writer import TraceWriter
@@ -138,6 +140,58 @@ async def test_trace_redacts_nested_credentials_without_changing_inputs(tmp_path
     await writer.stop()
     assert "private_value" not in path.read_text() and "sample_value" not in path.read_text()
     assert params["password"] == "private_value"
+
+
+async def test_summary_survives_followup_and_preserves_raw_thread(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
+    config = myclaudeconfig()
+    config.compaction.auto_threshold = .6
+    prompts = {}
+
+    class Provider:
+        async def chat(self, *, messages, run_id, step, **kwargs):
+            prompts[run_id, step] = str(messages)
+            if run_id == "compact":
+                return LLMResponse("end_turn", text="summary of earlier work")
+            if run_id == "first" and step == 1:
+                return LLMResponse("tool_use", usage=UsageStats(9, 3, context_pct=.7),
+                                   tool_calls=[ToolCallBlock("t", "list_dir", {"path":"."})])
+            return LLMResponse("end_turn", text="latest result")
+
+    store = SessionStore(tmp_path / "sessions")
+    sm = SessionManager(store, lambda: AgentRunner(config, provider=Provider()), EventBus(), provider=Provider())
+    s = await sm.create("chat")
+    await sm.seed_message(s.id, "original query", run_id="first")
+    await sm.seed_message(s.id, "next question", run_id="second")
+    prompt = prompts["second", 1]
+    assert "summary of earlier work" in prompt and "original query" not in prompt
+    assert prompt.count("latest result") == 1 and "next question" in prompt
+    await sm.compact(s.id)
+    assert "original query" in str(await sm.get_history(s.id))
+    await sm.seed_message(s.id, "last question", run_id="third")
+    assert "next question" not in prompts["third", 1]
+    assert "last question" in prompts["third", 1]
+
+
+async def test_compaction_filters_credentials_on_input_and_output(tmp_path):
+    from myclaude.core.compact.compactor import Compactor
+
+    requests = []
+
+    class Provider:
+        async def chat(self, **kwargs):
+            requests.append(kwargs["messages"])
+            return LLMResponse("end_turn", text="keep README.md, password=output_marker")
+
+    history = [{"role": "user", "content": "README.md Authorization: Basic input_marker"}]
+    compactor = Compactor(EventBus(), tmp_path, "chat")
+    result = await compactor.compact_messages(history, Provider(), focus="api_key=focus_marker")
+    assert result is not None
+    assert "input_marker" not in str(requests) and "focus_marker" not in str(requests)
+    assert "README.md" in result.summary_text and "output_marker" not in result.summary_text
+    assert "input_marker" in history[0]["content"]
 
 
 async def test_real_mcp_tcp_tool_discovery_and_failure_cleanup(free_port):

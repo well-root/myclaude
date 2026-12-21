@@ -223,7 +223,7 @@ uv run myclaude core start
 
 CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本项目永久允许、`n` 拒绝一次、`d` 在本项目永久拒绝，再按回车。多个请求按到达顺序逐个显示。无效输入会重新提示，过期答复不会转交给另一个请求。当前任务结束后可发送下一条消息。按 Ctrl+C 退出，断线时由 Core 执行会话清理。
 
-在交互式终端输入 `/stop` 可以中断本轮并保留会话。
+在交互式终端输入 `/stop` 可以中断本轮并保留会话。等待本轮结束后，可用 `/compact [focus]` 压缩历史并指定摘要要关注的内容。
 
 ---
 
@@ -367,13 +367,13 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | `~/.myclaude/myclaude-core.pid` | `core stop` 使用的 PID 文件 |
 | `~/.myclaude/policy.toml` | 旧版全局拒绝规则，只读 |
 | `~/.myclaude/policies/<SHA-256>.toml` | 每个项目一份永久策略，只由用户或 Core 管理，项目停用后可手动清理 |
-| `~/.myclaude/sessions/<session-id>/` | `meta.json`、`thread.jsonl`、`notes.md`、`runs/` |
+| `~/.myclaude/sessions/<session-id>/` | `meta.json`、`thread.jsonl`、`summary.json`、`notes.md`、`runs/` |
 | `~/.myclaude/agents/<name>.toml` | 全局 Agent 角色配置 |
 | `./.myclaude/agents/<name>.toml` | 项目 Agent 角色配置 |
 | `~/.myclaude/skills`、`./.myclaude/skills` | 全局 / 项目技能 |
 | `~/.myclaude/context.md`、`./.myclaude/context.md` | 全局 / 项目上下文 |
 
-每次 run 的产物：`runs/<run-id>/events.jsonl`、`runs/<run-id>/.tasks/task_N.json`，以及压缩摘要 `summary_<ts>.md`。
+每次运行的事件和任务分别保存在 `runs/<run-id>/events.jsonl` 和 `runs/<run-id>/.tasks/task_N.json`。压缩时在会话目录写入 `summary_<ts>.md` 供回看，`summary.json` 供下一轮读取。原始对话和摘要包含正文，请保护好用户目录。
 
 ---
 
