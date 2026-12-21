@@ -47,6 +47,7 @@ def main() -> None:
         metavar="RUN_ID",
         help="Replay events from a past run on connect",
     )
+    parser.add_argument("--resume", metavar="SESSION_ID", help="Continue a project chat")
     args = parser.parse_args()
     config = get_config()
     _setup_logging(config.logging.level)
@@ -54,6 +55,7 @@ def main() -> None:
         config.host,
         config.port,
         replay_run_id=args.replay,
+        resume_id=args.resume,
     )
     app.run()
 

@@ -1,6 +1,10 @@
 from __future__ import annotations
 import json
 import tempfile
+import re
+import shutil
+
+from myclaude.core.workspace import Workspace
 import logging
 from datetime import UTC,datetime
 from pathlib import Path
@@ -189,3 +193,60 @@ class SessionStore:
         path.mkdir(parents=True, exist_ok=True)
         with (path / "notes.md").open("a", encoding="utf-8") as f:
             f.write(f"## Note ({_now()}, {run_id})\n{content}\n\n")
+
+
+    def _chat(self, workspace: Workspace, sid: str) -> Session:
+        if not re.fullmatch(r"sess-[0-9a-f]{12}", sid):
+            raise ValueError("Invalid session ID")
+        directory = self.session_dir(sid)
+        try:
+            if directory.is_symlink() or directory.is_junction():
+                raise ValueError("Linked session directory")
+            for name in ("meta.json", "thread.jsonl", "summary.json", "notes.md"):
+                item = directory / name
+                if item.is_symlink() or item.is_junction() or (
+                    item.exists() and (not item.is_file() or item.stat().st_nlink != 1)
+                ):
+                    raise ValueError("Expected a regular, unlinked session file")
+            data = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+            if data.get("id") != sid or not data.get("workspace_root"):
+                raise ValueError("Missing verified project")
+            session = Session.from_dict(data)
+            if session.workspace != workspace or session.mode != "chat":
+                raise ValueError("Session not available in this project")
+            return session
+        except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Session not available in this project") from exc
+
+    def list_chats(self, workspace: Workspace) -> list[Session]:
+        result = []
+        for directory in self.root.glob("sess-*"):
+            try:
+                session = self._chat(workspace, directory.name)
+            except ValueError:
+                continue
+            if (directory / "thread.jsonl").is_file():
+                result.append(session)
+        return sorted(result, key=lambda s: s.updated_at, reverse=True)
+
+    def rename_chat(self, workspace: Workspace, sid: str, title: str) -> None:
+        session = self._chat(workspace, sid)
+        if session.status != "closed" or not 1 <= len(title.strip()) <= 120:
+            raise ValueError("Expected a closed chat and 1 to 120 characters")
+        session.title = title.strip()
+        self.write_meta(session)
+
+    def restore_chat(self, workspace: Workspace, source: str, target: str) -> None:
+        """Fork local history into a fresh chat, without copying run or approval ownership."""
+        old = self._chat(workspace, source)
+        new = self._chat(workspace, target)
+        if old.id == new.id or new.status != "active" or new.run_ids:
+            raise ValueError("Expected a fresh session")
+        src, dst = self.session_dir(source), self.session_dir(target)
+        names = ("thread.jsonl", "summary.json", "notes.md")
+        if not (src / "thread.jsonl").is_file() or any((dst / name).exists() for name in names):
+            raise ValueError("Missing history or nonempty destination")
+        for name in names:
+            if (src / name).is_file():
+                with (src / name).open("rb") as reader, (dst / name).open("xb") as writer:
+                    shutil.copyfileobj(reader, writer)

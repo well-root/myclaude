@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+from myclaude.cli.commands.projects import chats, history_store
+from myclaude.core.workspace import Workspace
 import sys
 from myclaude.cli.commands.chat import cmd_chat
 from myclaude.cli.commands.trace import cmd_trace
@@ -64,6 +66,11 @@ def main()->None:
     core_sub.add_parser("status", help="Show daemon status")
     core_sub.add_parser("stop", help="Stop the daemon")
 
+    sessions = subparsers.add_parser("sessions", help="List local chats in this project")
+    sessions.add_argument("--rename", nargs=2, metavar=("SESSION_ID", "TITLE"))
+    subparsers.add_parser("continue", help="Continue the latest local chat")
+    resume = subparsers.add_parser("resume", help="Continue a chat in a new session")
+    resume.add_argument("session_id", nargs="?")
     args = parser.parse_args()
 
 
@@ -74,7 +81,22 @@ def main()->None:
     config = get_config()
     setup_logging(config)
 
-    if args.command=="ping":
+    if args.command in {"sessions", "resume", "continue"}:
+        if getattr(args, "rename", None):
+            try:
+                history_store().rename_chat(Workspace(), *args.rename)
+            except (ValueError, OSError) as exc:
+                parser.error(str(exc))
+        rows = chats(Workspace())
+        if args.command == "sessions":
+            for s in rows:
+                print(s.id, s.updated_at, s.status, repr(s.title))
+            return
+        sid = getattr(args, "session_id", None) or (rows[0].id if rows else None)
+        if sid is None or not any(s.id == sid for s in rows):
+            parser.error("No matching session in this workspace")
+        cmd_chat(config, resume=sid)
+    elif args.command=="ping":
         cmd_ping(config)
 
     elif args.command=="chat":
@@ -106,4 +128,3 @@ def main()->None:
     else:
         parser.print_help()
         sys.exit(1)
-

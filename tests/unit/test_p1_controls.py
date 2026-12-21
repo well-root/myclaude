@@ -75,6 +75,64 @@ async def test_cancel_is_owned_and_next_turn_survives(home, free_port):
         await server.stop()
 
 
+async def test_restore_only_current_project_and_preserve_history(home):
+    store = SessionStore(home/"sessions")
+    manager = SessionManager(store, lambda: None, EventBus())
+    a = await manager.create("chat")
+    store.append_message(a.id, "user", "earlier message")
+    store.append_note(a.id, "note","old")
+    await manager.close(a.id)
+    fork = await manager.create("chat")
+    other = home/"other"
+    other.mkdir()
+    assert store.list_chats(Workspace(other)) == []
+    assert store.list_chats(Workspace())[0].id == a.id
+    for invalid in ("../bad", fork.id, "sess-000000000000"):
+        with pytest.raises(ValueError):
+            store.restore_chat(Workspace(), invalid, fork.id)
+    with pytest.raises(ValueError):
+        store.restore_chat(Workspace(other), a.id, fork.id)
+    store.restore_chat(Workspace(), a.id, fork.id)
+    assert store.read_messages(fork.id)[0]["content"] == "earlier message"
+    assert "note" in store.read_notes(fork.id)
+    store.append_message(fork.id, "user", "later")
+    assert len(store.read_messages(a.id)) == 1
+    with pytest.raises(ValueError):
+        store.restore_chat(Workspace(), a.id, fork.id)
+
+
+async def test_renaming_archived_chat_stays_in_its_project(home):
+    store = SessionStore(home/"sessions")
+    sm = SessionManager(store, lambda: None, EventBus())
+    s = await sm.create("chat")
+    store.append_message(s.id, "user", "hello")
+    with pytest.raises(ValueError):
+        store.rename_chat(Workspace(), s.id, "too early")
+    await sm.close(s.id)
+    store.rename_chat(Workspace(), s.id, "project notes")
+    assert store.list_chats(Workspace())[0].title == "project notes"
+
+
+async def test_history_respects_jsonl_boundaries_and_rejects_linked_notes(home):
+    store = SessionStore(home / "sessions")
+    manager = SessionManager(store, lambda: None, EventBus())
+    old = await manager.create("chat")
+    body = "before\u2028after"
+    store.append_message(old.id, "user", body)
+    with (store.session_dir(old.id) / "thread.jsonl").open("ab") as stream:
+        stream.write(b"\xff\n[]\n")
+    store.append_message(old.id, "assistant", "reply")
+    await manager.close(old.id)
+    assert [m["content"] for m in store.read_messages(old.id)] == [body, "reply"]
+    other = home / "unrelated.txt"
+    other.write_text("unrelated")
+    (store.session_dir(old.id) / "notes.md").hardlink_to(other)
+    target = await manager.create("chat")
+    with pytest.raises(ValueError):
+        store.restore_chat(Workspace(), old.id, target.id)
+    assert store.read_messages(target.id) == []
+
+
 async def test_cancel_while_approval_pending_preserves_history(home):
     from myclaude.core.llm.types import ToolCallBlock
 

@@ -20,6 +20,7 @@ from textual.widgets import Label, Static, TextArea
 from myclaude.core.runs import read_run_events
 from myclaude.core.skills.loader import SkillLoader
 from myclaude.core.workspace import Workspace
+from myclaude.cli.commands.projects import chats, restore, history_store
 from myclaude.core.transport.socket_client import (
     IpcError,
     SocketClient,
@@ -586,11 +587,13 @@ class MyClaudeTuiApp(App[None]):
         host: str,
         port: int,
         replay_run_id: str | None = None,
+        resume_id: str | None = None,
     ) -> None:
         super().__init__()
         self._host = host
         self._port = port
         self._replay_run_id = replay_run_id
+        self._resume_id = resume_id
         self._workspace = Workspace()
         self._client: SocketClient | None = None
         self._current_llm: LLMStreamBlock | None = None
@@ -634,6 +637,7 @@ class MyClaudeTuiApp(App[None]):
     def _build_slash_items(self) -> list[tuple[str, str]]:
         items: list[tuple[str, str]] = [
             ("compact", "compress context window"), ("stop", "stop this run (Ctrl+X)"),
+            ("sessions", "list local chats"), ("resume", "continue a chat by ID"),
         ]
         try:
             loader = SkillLoader(self._workspace)
@@ -748,6 +752,38 @@ class MyClaudeTuiApp(App[None]):
         except (IpcError, OSError) as exc:
             self._append(Static(escape(str(exc)), classes="log-line"))
 
+    def _show_history(self, sid: str) -> None:
+        messages = history_store().read_messages(sid)
+        for message in messages[-30:]:
+            body = message["content"]
+            if isinstance(body, list):
+                body = " ".join(b.get("text", "") for b in body if b.get("type") == "text")
+            if body:
+                self._append(Static(f"{message['role']}> {body}", markup=False, classes="log-line"))
+
+    async def _local_command(self, content: str) -> None:
+        cmd, *args = content.split()
+        try:
+            if cmd == "/stop":
+                await self.action_stop()
+                return
+            if cmd == "/sessions":
+                result = "\n".join(f"{s.id}  {s.updated_at}  {s.title!r}" for s in chats(self._workspace))
+            elif not self._session_id or not self._client or self._busy:
+                result = "Wait for this run to finish"
+            else:
+                rows = chats(self._workspace)
+                sid = args[0] if args else next((s.id for s in rows if s.id != self._session_id), None)
+                if not sid or sid == self._session_id or not any(s.id == sid for s in rows):
+                    raise ValueError("Choose another chat in this project with /sessions")
+                self._resume_id = sid
+                await self._client.send_command("session.close", {"session_id":self._session_id})
+                await self._client.close()
+                return
+            self._append(Static(result or "No matching sessions", markup=False, classes="log-line"))
+        except (OSError, ValueError, IpcError) as exc:
+            self._append(Static(str(exc), markup=False, classes="log-line"))
+
     # 输入框提交：发送 session.send_message
     async def on_chat_text_area_submitted(
             self, event: ChatTextArea.Submitted
@@ -755,9 +791,9 @@ class MyClaudeTuiApp(App[None]):
         content = event.value.strip()
         if not content:
             return
-        if content == "/stop":
+        if content.split()[0] in {"/sessions", "/resume", "/stop"}:
             event.text_area.text = ""
-            await self.action_stop()
+            await self._local_command(content)
             return
         # /compact [focus]：手动压缩当前 session，focus 传给摘要 prompt
         if content.split(maxsplit=1)[0] == "/compact":
@@ -1050,6 +1086,13 @@ class MyClaudeTuiApp(App[None]):
                     "session.create", {"mode": "chat"}, self._workspace
                 )
                 self._session_id = str(created["session_id"])
+                if self._resume_id:
+                    sid, self._resume_id = self._resume_id, None
+                    try:
+                        restore(self._workspace, sid, created)
+                        self._show_history(self._session_id)
+                    except (ValueError, OSError) as exc:
+                        self._append(Static(f"Cannot resume: {exc}", markup=False, classes="log-line"))
                 params: dict[str, Any] = {
                     "topic": [
                         "session.*",

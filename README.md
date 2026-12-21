@@ -215,6 +215,9 @@ uv run myclaude core start
 | `myclaude --version` | — | 打印版本号 |
 | `myclaude ping` | — | 通过 `core.ping` 检查守护进程，打印版本、uptime 与往返耗时 |
 | `myclaude chat` | — | 交互式多轮对话；流式输出并就地处理权限审批 |
+| `myclaude sessions` | `[--rename ID TITLE]` | 列出本项目的本地聊天，支持重命名已关闭的会话 |
+| `myclaude resume` | `[ID]` | 用指定聊天的历史、笔记和摘要开始新会话，省略 ID 时选择最近一条 |
+| `myclaude continue` | — | 继续本项目最近一次聊天 |
 | `myclaude run` | `--goal TEXT`（必填） | 一次性 headless 运行，`run.finished` 非 success 时退出码为 1 |
 | `myclaude trace` | `[RUN_ID]`、`--layer {ipc,event,llm}`、`--direction {...}`、`--raw`、`--follow/-f` | 读取并过滤 NDJSON 追踪 |
 | `myclaude core start` | — | 探测端口后启动分离守护进程并写 PID |
@@ -223,7 +226,7 @@ uv run myclaude core start
 
 CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本项目永久允许、`n` 拒绝一次、`d` 在本项目永久拒绝，再按回车。多个请求按到达顺序逐个显示。无效输入会重新提示，过期答复不会转交给另一个请求。当前任务结束后可发送下一条消息。按 Ctrl+C 退出，断线时由 Core 执行会话清理。
 
-在交互式终端输入 `/stop` 可以中断本轮并保留会话。等待本轮结束后，可用 `/compact [focus]` 压缩历史并指定摘要要关注的内容。
+在交互式终端输入 `/stop` 可以中断本轮并保留会话。等待本轮结束后，可用 `/compact [focus]` 压缩历史并指定摘要要关注的内容。恢复功能需要客户端与 Core 使用同一台电脑、同一用户的会话目录。旧会话保持原样，新会话重新计算预算。
 
 ---
 
@@ -245,9 +248,9 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 | `d` 或 `4` | 权限：永久拒绝 |
 | 点击已完成的工具卡片 | 展开 / 收起参数、输出与耗时 |
 
-- 输入 `/` 会列出 `compact` 与所有已加载技能。
+- 输入 `/` 会列出内置命令和已加载的技能。用 `/sessions` 查看当前项目历史，`/resume ID` 继续聊天，也可以启动 `myclaude-tui --resume ID`。
 - `/compact [focus]` 在客户端侧调用 `session.compact`。
-- `myclaude-tui --replay RUN_ID` 会先回放指定 run 的事件，再创建新会话。
+- `myclaude-tui --replay RUN_ID` 会先回放指定 run 的事件，再创建新会话。默认事件日志仅保留元数据，继续对话请使用 `--resume`。
 - 断线后每 2 秒自动重连；重连会创建**新会话**，不会恢复旧对话。
 
 ---

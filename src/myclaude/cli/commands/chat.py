@@ -9,6 +9,8 @@ from threading import Thread
 from typing import Any
 
 from myclaude.cli.commands import report_run_failure
+from myclaude.cli.commands.projects import restore
+from myclaude.core.workspace import Workspace
 from myclaude.core.bus.envelope import INVALID_PARAMS
 from myclaude.core.config import myclaudeconfig
 from myclaude.core.transport.socket_client import IpcError, SocketClient
@@ -87,9 +89,12 @@ async def _readline(prompt: str) -> str:
     return await asyncio.wrap_future(result)
 
 
-async def _chat_session(client: SocketClient, printer: ChatPrinter) -> None:
+async def _chat_session(client: SocketClient, printer: ChatPrinter, resume: str | None = None) -> None:
     created = await client.send_workspace_command("session.create", {"mode": "chat"})
     session_id = created["session_id"]
+    if resume:
+        restore(Workspace(), resume, created)
+        print(f"[continued from {resume}]")
     await client.send_command("event.subscribe", {
         "topic": ["session.*", "run.*", "tool.*", "llm.token", "permission.*"],
         "scope": f"session:{session_id}",
@@ -169,7 +174,7 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter) -> None:
             await asyncio.gather(sending, return_exceptions=True)
 
 
-async def _chat_async(config: myclaudeconfig) -> int:
+async def _chat_async(config: myclaudeconfig, resume: str | None = None) -> int:
     client = SocketClient(config.host, config.port)
     try:
         await client.connect()
@@ -180,7 +185,7 @@ async def _chat_async(config: myclaudeconfig) -> int:
     printer = ChatPrinter()
     client.on_event(printer.handle)
     reader = asyncio.create_task(client.run_event_loop())
-    session = asyncio.create_task(_chat_session(client, printer))
+    session = asyncio.create_task(_chat_session(client, printer, resume))
     try:
         done, _ = await asyncio.wait({reader, session}, return_when=asyncio.FIRST_COMPLETED)
         if reader in done:
@@ -189,7 +194,7 @@ async def _chat_async(config: myclaudeconfig) -> int:
             return 1
         await session
         return 0
-    except (IpcError, OSError) as exc:
+    except (IpcError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:
@@ -199,9 +204,9 @@ async def _chat_async(config: myclaudeconfig) -> int:
         await client.close()
 
 
-def cmd_chat(config: myclaudeconfig) -> None:
+def cmd_chat(config: myclaudeconfig, *, resume: str | None = None) -> None:
     try:
-        exit_code = asyncio.run(_chat_async(config))
+        exit_code = asyncio.run(_chat_async(config, resume))
     except KeyboardInterrupt:
         exit_code = 130
     sys.exit(exit_code)
