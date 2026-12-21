@@ -208,7 +208,15 @@ class coreAPP:
         run_id = await self.sessions.seed_message(cmd.session_id, cmd.content)
         return SessionSendMessageResult(run_id=run_id)
 
-    # 返回 session 的完整 Anthropic messages 历史
+    async def cancel_handler(self, params: dict[str, Any]) -> dict:
+        assert self.sessions is not None
+        sid = SessionGetHistoryCommand.model_validate(params).session_id
+        self._require_session(sid)
+        rid = self.sessions.cancel_run(sid, params.get("run_id"))
+        if rid:
+            await self.task_registry.cancel_run(sid, rid)
+        return {"cancelled": rid is not None, "run_id": rid}
+
     async def session_history_handler(
             self, params: dict[str, Any]
     ) -> SessionGetHistoryResult:
@@ -377,6 +385,7 @@ class coreAPP:
         server = SocketServer(self.config.host, self.config.port,self.broadcaster,trace=self.trace)
         server.on_session_disconnect = self.disconnect_session
         server.register("core.ping", self._handle_line)
+        server.register("run.cancel", self.cancel_handler)
         server.register("agent.run", self.agent_run_handler)
 
         server.register("event.subscribe", self.subscribe_handler)

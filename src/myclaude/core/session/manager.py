@@ -53,6 +53,7 @@ class SessionManager:
         self._provider = provider
         self._provider_factory = provider_factory
         self._sessions: dict[str, Session] = {}
+        self._turns: dict[str, asyncio.Task] = {}
         self._active_runs: dict[str, str] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
@@ -143,15 +144,22 @@ class SessionManager:
             runner = self._runner_factory()
             self._active_runs[sid] = run_id
             try:
-                await runner.run_and_capture(
+                turn = asyncio.create_task(runner.run_and_capture(
                     goal,
                     run_id=run_id,
                     session=session,
                     store=self._store,
                     system_prompt_override=system_prompt_override,
                     tool_whitelist=tool_whitelist,
-                )
+                ))
+                self._turns[sid] = turn
+                try:
+                    await turn
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise
             finally:
+                self._turns.pop(sid, None)
                 self._active_runs.pop(sid, None)
 
             if session.mode == "one_shot" or session.stop_requested.is_set():
@@ -168,6 +176,16 @@ class SessionManager:
                     )
                 )
             return run_id
+
+    def cancel_run(self, sid: str, expected: str | None = None) -> str | None:
+        current = self._active_runs.get(sid)
+        if expected is not None and current != expected:
+            raise HandlerError(SESSION_NOT_FOUND, "Run no longer active")
+        task = self._turns.get(sid)
+        if not task or task.done() or task.cancelling():
+            return None
+        task.cancel()
+        return current
 
     async def close(self, sid: str) -> None:
         session = self._get_session(sid)
@@ -290,4 +308,3 @@ class SessionManager:
         if session is None:
             raise HandlerError(SESSION_NOT_FOUND, "session not found")
         return session
-

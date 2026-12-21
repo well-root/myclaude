@@ -103,7 +103,7 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter) -> None:
                 sending = None
 
             printer.show_next()
-            if sending is not None and printer.displayed is None:
+            if sending is not None and printer.displayed is None and not sys.stdin.isatty():
                 printer.ready.clear()
                 await printer.ready.wait()
                 continue
@@ -115,6 +115,13 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter) -> None:
                     await client.send_command("session.close", {"session_id": session_id})
                 return
 
+            if content == "/stop":
+                result = await client.send_command("run.cancel", {"session_id": session_id})
+                if result["cancelled"]:
+                    printer.pending.clear()
+                    printer.displayed = None
+                print("[cancelled]" if result["cancelled"] else "[no active run]")
+                continue
             request = printer.displayed
             if request is not None:
                 uid = request["tool_use_id"]
@@ -136,6 +143,12 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter) -> None:
                         raise
                     print("[permission] request no longer pending.", file=sys.stderr)
             elif content:
+                if sending is not None:
+                    if not sending.done():
+                        print("[busy] use /stop to interrupt the current run")
+                        continue
+                    await sending
+                    sending = None
                 sending = asyncio.create_task(client.send_command(
                     "session.send_message", {"session_id": session_id, "content": content}
                 ))

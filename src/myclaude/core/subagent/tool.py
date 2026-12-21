@@ -93,6 +93,7 @@ class SpawnAgentTool(BaseTool):
             workspace: Workspace | None = None,
             stop_requested: asyncio.Event | None = None,
             include_payload: bool = False,
+            root_run_id: str | None = None,
     )->None:
         self._workspace = workspace or Workspace()
         self._stop_requested = stop_requested
@@ -100,6 +101,7 @@ class SpawnAgentTool(BaseTool):
         self._provider = provider
         self._parent_bus = parent_bus
         self._parent_run_id = parent_run_id
+        self._root_run_id = root_run_id or parent_run_id
         self._permission_manager = permission_manager
         self._max_steps = max_steps
         self._task_registry = task_registry
@@ -147,7 +149,7 @@ class SpawnAgentTool(BaseTool):
         run = self._run_child(child_loop, child_context, child_bus, p.description)
         if p.run_in_background:
             task = asyncio.create_task(run)
-            self._task_registry.register(child_run_id, task, child_context, session_id=self._session_id)
+            self._task_registry.register(child_run_id, task, child_context, session_id=self._session_id, root_run_id=self._root_run_id)
             return ToolResult(
                 content=(
                     f"Subagent started in background. run_id={child_run_id}. "
@@ -245,6 +247,7 @@ class SpawnAgentTool(BaseTool):
                 workspace=self._workspace,
                 stop_requested=registry.stop_requested,
                 include_payload=self._include_payload,
+                root_run_id=self._root_run_id,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)

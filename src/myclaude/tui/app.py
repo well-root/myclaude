@@ -561,6 +561,7 @@ class MyClaudeTuiApp(App[None]):
     TITLE = "myclaude"
     BINDINGS = [
         Binding("ctrl+q", "quit", "quit"),
+        Binding("ctrl+x", "stop", "stop run", priority=True),
     ]
     CSS = """
     Screen { background: $background; }
@@ -631,7 +632,9 @@ class MyClaudeTuiApp(App[None]):
 
     # 构建斜杠命令候选列表：内建命令 + 所有已注册 skill
     def _build_slash_items(self) -> list[tuple[str, str]]:
-        items: list[tuple[str, str]] = [("compact", "compress context window")]
+        items: list[tuple[str, str]] = [
+            ("compact", "compress context window"), ("stop", "stop this run (Ctrl+X)"),
+        ]
         try:
             loader = SkillLoader(self._workspace)
             for skill in loader.list_all_skills():
@@ -729,12 +732,32 @@ class MyClaudeTuiApp(App[None]):
                 )
         self.exit()
 
+    async def action_stop(self) -> None:
+        if not self._client or not self._session_id:
+            return
+        try:
+            result = await self._client.send_command("run.cancel", {"session_id": self._session_id})
+            if result["cancelled"]:
+                for block in self._pending_permission_blocks.values():
+                    block._resolve("deny_once")
+                self._pending_permission_blocks.clear()
+                for select in self.query(PermissionSelect):
+                    select.remove()
+            else:
+                self._append(Static("No active run", classes="log-line"))
+        except (IpcError, OSError) as exc:
+            self._append(Static(escape(str(exc)), classes="log-line"))
+
     # 输入框提交：发送 session.send_message
     async def on_chat_text_area_submitted(
             self, event: ChatTextArea.Submitted
     ) -> None:
         content = event.value.strip()
         if not content:
+            return
+        if content == "/stop":
+            event.text_area.text = ""
+            await self.action_stop()
             return
         # /compact [focus]：手动压缩当前 session，focus 传给摘要 prompt
         if content.startswith("/compact"):

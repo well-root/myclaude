@@ -196,8 +196,18 @@ class AgentRunner:
                 context.mark_failure("missing_api_key")
             except asyncio.CancelledError:
                 cancelled = True
+                # Complete interrupted tool pairs so the next turn can read the thread.
+                pending = set()
+                for row in context.new_messages:
+                    for block in row["content"]:
+                        if block["type"] == "tool_use":
+                            pending.add(block["id"])
+                        elif block["type"] == "tool_result":
+                            pending.discard(block["tool_use_id"])
+                for uid in pending:
+                    context.add_tool_result(uid, "Cancelled by user", is_error=True)
                 if not context.is_done():
-                    context.mark_failure("canceled")
+                    context.mark_failure("cancelled")
 
 
             except Exception:
