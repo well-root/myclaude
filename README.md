@@ -227,7 +227,7 @@ uv run myclaude core start
 
 CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本项目永久允许、`n` 拒绝一次、`d` 在本项目永久拒绝，再按回车。多个请求按到达顺序逐个显示。无效输入会重新提示，过期答复不会转交给另一个请求。当前任务结束后可发送下一条消息。按 Ctrl+C 退出，断线时由 Core 执行会话清理。
 
-在交互式终端输入 `/stop` 可以中断本轮并保留会话。等待本轮结束后，可用 `/compact [focus]` 压缩历史并指定摘要要关注的内容。恢复功能需要客户端与 Core 使用同一台电脑、同一用户的会话目录。旧会话保持原样，新会话重新计算预算。
+在交互式终端输入 `/stop` 可以中断本轮并保留会话，输入 `/usage` 查看本轮和整个会话的用量与上限。等待本轮结束后，可用 `/compact [focus]` 压缩历史并指定摘要要关注的内容。恢复功能需要客户端与 Core 使用同一台电脑、同一用户的会话目录。旧会话保持原样，新会话重新计算预算。
 
 ---
 
@@ -250,7 +250,7 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 | 点击已完成的工具卡片 | 展开 / 收起参数、输出与耗时 |
 
 - 输入 `/` 会列出内置命令和已加载的技能。用 `/sessions` 查看当前项目历史，`/resume ID` 继续聊天，也可以启动 `myclaude-tui --resume ID`。
-- `/permissions` 显示本项目的规则，支持 `/permissions deny bash` 和 `/permissions revoke bash` 等操作。
+- `/permissions` 显示本项目的规则，支持 `/permissions deny bash` 和 `/permissions revoke bash` 等操作。`/usage` 查看用量。
 - `/compact [focus]` 在客户端侧调用 `session.compact`。
 - `myclaude-tui --replay RUN_ID` 会先回放指定 run 的事件，再创建新会话。默认事件日志仅保留元数据，继续对话请使用 `--resume`。
 - 断线后每 2 秒自动重连；重连会创建**新会话**，不会恢复旧对话。
@@ -270,7 +270,7 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 ```
 
 - 设置 `MYCLAUDE_CONFIG` 时只加载该文件。
-- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪、MCP、Shell从用户配置读取。
+- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪、MCP、Shell、预算从用户配置读取。
 - 项目 `.env` 仅补充模型配置、日志级别与格式、步数、审批超时和压缩参数。配置文件路径、工作空间范围、全局事件、连接地址与追踪等请通过启动环境或可信用户配置设置。
 - 仓库根目录的 `config.toml` **不会自动加载**；需要时设置 `MYCLAUDE_CONFIG=config.toml`，或复制到 `~/.myclaude/config.toml`。
 - 未知的顶层键或已知表内的未知键会直接报错退出。
@@ -299,6 +299,13 @@ file = "~/.myclaude/traces/daemon.jsonl"
 include_llm_payload = false
 max_bytes = 10485760
 backups = 5
+
+[budget]
+max_tokens_per_run = 0
+max_tokens_per_session = 0
+max_cost_per_session = 0.0
+input_per_million = 0.0
+output_per_million = 0.0
 
 [shell]
 mode = "local"                       # 可选 "docker"，不会自动拉取镜像
@@ -402,6 +409,7 @@ src/myclaude/
 ├── core/
 │   ├── app.py        # 守护进程入口：RPC 注册、总线、生命周期
 │   ├── runner.py     # 单次 run 编排：上下文、工具注册表、事件、持久化
+│   ├── resources.py  # 模型用量、预算及并发调度
 │   ├── shell.py      # 本地命令与 Docker 沙箱
 │   ├── workspace.py  # 会话根目录、允许范围与相对路径解析
 │   ├── loop.py       # ReAct 循环：LLM ↔ 工具

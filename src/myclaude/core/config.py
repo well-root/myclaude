@@ -75,6 +75,14 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
 
+class BudgetConfig(Settings):
+    max_tokens_per_run: int = Field(0, ge=0)
+    max_tokens_per_session: int = Field(0, ge=0)
+    max_cost_per_session: float = Field(0, ge=0)
+    input_per_million: float = Field(0, ge=0)
+    output_per_million: float = Field(0, ge=0)
+
+
 class ShellConfig(Settings):
     mode: Literal["local", "docker"] = "local"
     image: str = Field("alpine:3.21", pattern=r"^[A-Za-z0-9][A-Za-z0-9_./:@-]*$")
@@ -97,6 +105,7 @@ class myclaudeconfig:
     permission:PermissionConfig=field(default_factory=PermissionConfig)
     compaction:CompactionConfig=field(default_factory=CompactionConfig)
     mcp:McpConfig=field(default_factory=McpConfig)
+    budget: BudgetConfig = field(default_factory=BudgetConfig)
     shell: ShellConfig = field(default_factory=ShellConfig)
 
 
@@ -147,7 +156,7 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
             except tomllib.TOMLDecodeError as e:
                 raise SystemExit(f"Config parse error({config_path}): {e}") from e
             if position:
-                for section in ("core", "logging", "mcp", "shell", "trace"):
+                for section in ("core", "logging", "mcp", "shell", "budget", "trace"):
                     data.pop(section, None)
             _apply_toml(config, data)
     _apply_env(config)
@@ -155,15 +164,18 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
 
 #解析toml文件并且写入config,若有错误推出进程
 def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
-    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp","shell"}
+    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp","budget","shell"}
     if unknown:
         raise SystemExit(f"Unknown top-level config keys: {', '.join(sorted(unknown))}")
-    for name, cls in (("shell", ShellConfig),):
+    for name, cls in (("shell", ShellConfig), ("budget", BudgetConfig)):
         if name in data:
             try:
                 setattr(config, name, cls.model_validate(data[name]))
             except ValidationError as exc:
                 raise SystemExit(f"Invalid [{name}] settings: {exc.errors(include_input=False)}") from exc
+    budget = config.budget
+    if budget.max_cost_per_session and not (budget.input_per_million and budget.output_per_million):
+        raise SystemExit("Cost limits require both positive per-million rates")
     if "core" in data:
         core=data["core"]
         if not isinstance(core,dict):

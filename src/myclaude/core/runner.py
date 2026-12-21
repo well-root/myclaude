@@ -43,6 +43,7 @@ from myclaude.core.trace.provider import TracingProvider
 from myclaude.core.trace.writer import TraceWriter
 from myclaude.core.mcp.server import McpServerManager
 from myclaude.core.workspace import Workspace
+from myclaude.core.resources import ManagedProvider, Usage
 logger=logging.getLogger(__name__)
 
 def _now()->str:
@@ -100,6 +101,9 @@ class AgentRunner:
                             tool_whitelist:list[str]|None=None,
                             )->RunOutcome:
         run_id =  run_id or new_run_id()
+        if session is not None:
+            # Older background agents retain their own turn counter.
+            session.last_turn = Usage()
         workspace = session.workspace if session else Workspace()
         config = session.config if session and session.config else self.config
         if session is not None and store is not None:
@@ -156,6 +160,10 @@ class AgentRunner:
                 provider:LLMProvider=base_provider
                 if self.trace is not None:
                     provider=TracingProvider(base_provider,self.trace,include_payload=(self.config.trace.include_llm_payload),)
+
+                provider = self.manage_provider(
+                    provider, session, turn=session.last_turn if session else None
+                )
 
 #工具调用
 
@@ -249,6 +257,17 @@ class AgentRunner:
             result=context.result,
             reason=context.reason,
         )
+
+    def manage_provider(self, provider: LLMProvider, session: Session | None,
+                        *, turn: Usage | None = None) -> ManagedProvider:
+        if session is None:
+            return ManagedProvider(provider, self.config.budget,
+                                   Usage(), asyncio.Semaphore(1), asyncio.Event())
+        if session.model_slots is None:
+            session.model_slots = asyncio.Semaphore(1)
+        return ManagedProvider(provider, self.config.budget, session.usage,
+                               session.model_slots, session.stop_requested, turn=turn)
+
     #工具和任务共享一个Taskmanager
     def _build_registry(self,
                         task_manager: TaskManager,

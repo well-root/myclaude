@@ -9,6 +9,7 @@ import asyncio
 from myclaude.core.bus.events import StepFinishedEvent, StepStartedEvent
 from myclaude.core.events.bus import EventBus
 from myclaude.core.llm.base import LLMProvider
+from myclaude.core.resources import BudgetExceeded
 from myclaude.core.tools.invocation import invoke_tool
 from myclaude.core.tools.registry import ToolRegistry
 
@@ -63,6 +64,9 @@ class AgentLoop:
                     system=context.system_prompt(BASE_SYSTEM_PROMPT)
                 )
 
+            except BudgetExceeded:
+                context.mark_failure("budget_exceeded")
+                break
             except asyncio.CancelledError:
                 context.mark_failure("cancelled")
                 raise

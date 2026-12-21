@@ -16,6 +16,26 @@ def chats(workspace: Workspace):
     return history_store().list_chats(workspace)
 
 
+def format_usage(stats: dict) -> str:
+    budget = stats["budget"]
+    lines = []
+    for label, counter, limit in (
+        ("Turn", stats["turn"], budget["max_tokens_per_run"]),
+        ("Session", stats["usage"], budget["max_tokens_per_session"]),
+    ):
+        cap = f" / {limit}" if limit else ""
+        lines.append(f"{label}: {counter['tokens']}{cap} tokens "
+                     f"({counter['input_tokens']} in, {counter['output_tokens']} out, "
+                     f"{counter['calls']} calls)")
+    if budget["input_per_million"] and budget["output_per_million"]:
+        limit = budget["max_cost_per_session"]
+        cap = f" / {limit:g}" if limit else ""
+        lines.append(f"Estimated session cost: {stats['usage']['cost']:.6f}{cap}")
+    else:
+        lines.append("Estimated session cost unavailable (rates not configured)")
+    return "\n".join(lines)
+
+
 def restore(workspace: Workspace, source: str, created: dict) -> None:
     if workspace != Workspace(Path(created["workspace_root"])):
         raise ValueError("Core selected a different workspace")

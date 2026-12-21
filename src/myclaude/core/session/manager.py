@@ -263,6 +263,8 @@ class SessionManager:
                 provider,
                 focus=focus,
             )
+            # Even an unusable summary can consume billable tokens.
+            self._store.write_meta(session)
             if result is None:
                 raise HandlerError(
                     COMPACT_FAILED,
@@ -283,6 +285,10 @@ class SessionManager:
     async def get_history(self, sid: str) -> list[dict[str, Any]]:
         config = self._get_session(sid).config
         return self._store.read_messages(sid, compaction=config.compaction if config else None)
+
+    def usage(self, sid: str) -> dict:
+        session = self._get_session(sid)
+        return {"usage": session.usage.snapshot(), "turn": session.last_turn.snapshot()}
 
     def owns_run(self, sid: str, run_id: str) -> bool:
         session = self._sessions.get(sid)

@@ -20,7 +20,7 @@ from textual.widgets import Label, Static, TextArea
 from myclaude.core.runs import read_run_events
 from myclaude.core.skills.loader import SkillLoader
 from myclaude.core.workspace import Workspace
-from myclaude.cli.commands.projects import chats, permissions, restore, history_store
+from myclaude.cli.commands.projects import chats, format_usage, permissions, restore, history_store
 from myclaude.core.transport.socket_client import (
     IpcError,
     SocketClient,
@@ -638,7 +638,7 @@ class MyClaudeTuiApp(App[None]):
         items: list[tuple[str, str]] = [
             ("compact", "compress context window"), ("stop", "stop this run (Ctrl+X)"),
             ("sessions", "list local chats"), ("resume", "continue a chat by ID"),
-            ("permissions", "list, allow, deny or revoke a tool"),
+            ("permissions", "list, allow, deny or revoke a tool"), ("usage", "show usage and limits"),
         ]
         try:
             loader = SkillLoader(self._workspace)
@@ -776,6 +776,9 @@ class MyClaudeTuiApp(App[None]):
                 result = "\n".join(f"{s.id}  {s.updated_at}  {s.title!r}" for s in chats(self._workspace))
             elif not self._session_id or not self._client or self._busy:
                 result = "Wait for this run to finish"
+            elif cmd == "/usage":
+                stats = await self._client.send_command("session.usage", {"session_id":self._session_id})
+                result = format_usage(stats)
             else:
                 rows = chats(self._workspace)
                 sid = args[0] if args else next((s.id for s in rows if s.id != self._session_id), None)
@@ -796,7 +799,7 @@ class MyClaudeTuiApp(App[None]):
         content = event.value.strip()
         if not content:
             return
-        if content.split()[0] in {"/sessions", "/resume", "/permissions", "/stop"}:
+        if content.split()[0] in {"/sessions", "/resume", "/permissions", "/usage", "/stop"}:
             event.text_area.text = ""
             await self._local_command(content)
             return

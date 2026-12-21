@@ -9,7 +9,7 @@ from threading import Thread
 from typing import Any
 
 from myclaude.cli.commands import report_run_failure
-from myclaude.cli.commands.projects import restore
+from myclaude.cli.commands.projects import format_usage, restore
 from myclaude.core.workspace import Workspace
 from myclaude.core.bus.envelope import INVALID_PARAMS
 from myclaude.core.config import myclaudeconfig
@@ -120,6 +120,10 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter, resume: str 
                     await client.send_command("session.close", {"session_id": session_id})
                 return
 
+            if content == "/usage":
+                stats = await client.send_command("session.usage", {"session_id": session_id})
+                print(format_usage(stats))
+                continue
             if content == "/stop":
                 result = await client.send_command("run.cancel", {"session_id": session_id})
                 if result["cancelled"]:

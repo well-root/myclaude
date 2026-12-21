@@ -179,6 +179,52 @@ async def test_cancel_while_approval_pending_preserves_history(home):
     assert "new turn" in str(await manager.get_history(s.id))
 
 
+async def test_session_usage_requires_owner_and_reports_current_run(home, free_port):
+    from myclaude.core.llm.types import UsageStats
+    app = coreAPP()
+    app.config = myclaudeconfig()
+
+    class Provider:
+        async def chat(self, **kw):
+            return LLMResponse("end_turn", text="ok", usage=UsageStats(5, 2))
+
+    app.sessions = SessionManager(SessionStore(home/"sessions"),
+        lambda: AgentRunner(app.config, provider=Provider()), app.bus)
+    server = SocketServer("127.0.0.1", free_port)
+    server.register("session.create", app.session_create_handler)
+    server.register("session.send_message", app.session_send_handler)
+    server.register("session.usage", app.usage_handler)
+    await server.start()
+    a,b = [SocketClient("127.0.0.1", free_port) for _ in range(2)]
+    await a.connect()
+    await b.connect()
+    tasks = [asyncio.create_task(c.run_event_loop()) for c in (a,b)]
+    try:
+        sid = (await a.send_command("session.create", {}))["session_id"]
+        params = {"session_id":sid}
+        for i in range(2):
+            await a.send_command("session.send_message", {**params,"content":str(i)})
+        with pytest.raises(IpcError):
+            await b.send_command("session.usage",params)
+        usage = await a.send_command("session.usage",params)
+        assert usage["usage"]["tokens"] == 14 and usage["turn"]["tokens"] == 7
+        from myclaude.cli.commands.projects import format_usage
+
+        report = format_usage(usage)
+        assert "Turn: 7 tokens" in report and "Session: 14 tokens" in report
+        assert "not configured" in report
+        usage["budget"].update(input_per_million=1, output_per_million=2,
+                               max_tokens_per_run=25, max_cost_per_session=1)
+        usage["usage"]["cost"] = 0.000018
+        report = format_usage(usage)
+        assert "7 / 25 tokens" in report and "0.000018 / 1" in report
+    finally:
+        await a.close()
+        await b.close()
+        await asyncio.gather(*tasks)
+        await server.stop()
+
+
 async def test_interactive_stop_without_disconnecting(home, free_port, monkeypatch):
     from myclaude.cli.commands import chat
     from myclaude.core.transport.ipc_broadcaster import IpcEventBroadcaster
