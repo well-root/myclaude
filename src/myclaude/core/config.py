@@ -132,7 +132,7 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
             except tomllib.TOMLDecodeError as e:
                 raise SystemExit(f"Config parse error({config_path}): {e}") from e
             if position:
-                for section in ("core", "logging", "trace"):
+                for section in ("core", "logging", "mcp", "trace"):
                     data.pop(section, None)
             _apply_toml(config, data)
     _apply_env(config)
@@ -140,7 +140,7 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
 
 #解析toml文件并且写入config,若有错误推出进程
 def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
-    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction"}
+    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp"}
     if unknown:
         raise SystemExit(f"Unknown top-level config keys: {', '.join(sorted(unknown))}")
     if "core" in data:
@@ -316,78 +316,40 @@ def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
                 "must be smaller than compaction.tool_result_limit"
             )
 
-        if "mcp" in data:
-            mcp = data["mcp"]
-            if not isinstance(mcp, dict):
-                raise SystemExit("Config error: [mcp] must be a table")
-            unknown_mcp: set[str] = set(mcp.keys()) - {"servers"}
-            if unknown_mcp:
-                raise SystemExit(
-                    "Unknown [mcp] keys: " + ", ".join(sorted(unknown_mcp))
-                )
-            servers_raw = mcp.get("servers", [])
-            if not isinstance(servers_raw, list):
-                raise SystemExit("Config error: mcp.servers must be an array of tables")
-            for i, srv in enumerate(servers_raw):
-                if not isinstance(srv, dict):
-                    raise SystemExit(
-                        f"Config error: mcp.servers[{i}] must be a table"
-                    )
-                name = srv.get("name")
-                if not isinstance(name, str) or not name:
-                    raise SystemExit(
-                        f"Config error: mcp.servers[{i}].name "
-                        "must be a non-empty string"
-                    )
-                transport = srv.get("transport", "stdio")
-                if transport not in ("stdio", "tcp"):
-                    raise SystemExit(
-                        f"Config error: mcp.servers[{i}].transport "
-                        "must be 'stdio' or 'tcp'"
-                    )
-                server = McpServerConfig(name=name, transport=transport)
-                if "command" in srv:
-                    val = srv["command"]
-                    if not isinstance(val, str):
-                        raise SystemExit(
-                            f"Config error: mcp.servers[{i}].command must be a string"
-                        )
-                    server.command = val
-                if "args" in srv:
-                    val = srv["args"]
-                    if not isinstance(val, list):
-                        raise SystemExit(
-                            f"Config error: mcp.servers[{i}].args must be an array"
-                        )
-                    server.args = [str(a) for a in val]
-                if "env" in srv:
-                    val = srv["env"]
-                    if not isinstance(val, dict):
-                        raise SystemExit(
-                            f"Config error: mcp.servers[{i}].env must be a table"
-                        )
-                    server.env = {str(k): str(v) for k, v in val.items()}
-                if "host" in srv:
-                    val = srv["host"]
-                    if not isinstance(val, str):
-                        raise SystemExit(
-                            f"Config error: mcp.servers[{i}].host must be a string"
-                        )
-                    server.host = val
-                if "port" in srv:
-                    val = srv["port"]
-                    if not isinstance(val, int) or isinstance(val, bool):
-                        raise SystemExit(
-                            f"Config error: mcp.servers[{i}].port must be an integer"
-                        )
-                    server.port = val
-                # 项目本地配置覆盖全局同名 server
-                config.mcp.servers = [
-                    existing
-                    for existing in config.mcp.servers
-                    if existing.name != server.name
-                ]
-                config.mcp.servers.append(server)
+    if "mcp" in data:
+        mcp = data["mcp"]
+        if not isinstance(mcp, dict) or set(mcp) - {"servers"}:
+            raise SystemExit("Config error: expected [mcp] with servers")
+        servers = mcp.get("servers", [])
+        if not isinstance(servers, list):
+            raise SystemExit("Config error: mcp.servers must be an array")
+        parsed = {}
+        for i, raw in enumerate(servers):
+            error = f"Config error: invalid mcp.servers[{i}]"
+            if not isinstance(raw, dict):
+                raise SystemExit(error)
+            name = raw.get("name")
+            if not isinstance(name, str) or not name.strip() or name in parsed:
+                raise SystemExit(error + " name")
+            kind = raw.get("transport", "stdio")
+            if kind == "stdio":
+                command = raw.get("command")
+                args, env = raw.get("args", []), raw.get("env", {})
+                if (set(raw) - {"name", "transport", "command", "args", "env"}
+                        or not isinstance(command, str) or not command.strip()
+                        or not isinstance(args, list) or not all(isinstance(a, str) for a in args)
+                        or not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values())):
+                    raise SystemExit(error + " stdio settings")
+            elif kind == "tcp":
+                port, host = raw.get("port"), raw.get("host", "localhost")
+                if (set(raw) - {"name", "transport", "host", "port"}
+                        or type(port) is not int or not 1 <= port <= 65535
+                        or not isinstance(host, str) or not host.strip()):
+                    raise SystemExit(error + " TCP settings")
+            else:
+                raise SystemExit(error + " transport")
+            parsed[name] = McpServerConfig(**raw)
+        config.mcp.servers = list(parsed.values())
 
 
 #布尔解析器
@@ -539,7 +501,3 @@ def _apply_env(config:myclaudeconfig)->None:
             "Config error: compaction.tool_result_keep "
             "must be smaller than compaction.tool_result_limit"
         )
-
-
-
-

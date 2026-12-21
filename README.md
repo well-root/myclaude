@@ -46,7 +46,7 @@ Agent 采用 ReAct 循环：模型返回 `tool_use` 就执行工具并回填 `to
 - Markdown 技能：`/name args` 触发，支持 `allowed_tools` 白名单与 `$ARGUMENTS` 替换；内置 `init`、`orchestrate`、`review`、`summarize`。
 - 子代理：`spawn_agent` / `agent_result`，支持同步与后台执行，嵌套深度上限 2；内置 planner / executor / reviewer 角色。
 - 任务清单：JSON 持久化，支持状态与 `blocked_by` 依赖。
-- MCP 工具接入：stdio / TCP 传输，`initialize`、`tools/list`、`tools/call`（实验特性，当前配置入口尚不可用）。
+- MCP 工具接入支持可信用户配置中的 stdio / TCP 传输。项目配置不能自动启动外部服务。
 
 **🧠 上下文与记忆**
 
@@ -258,7 +258,7 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 ```
 
 - 设置 `MYCLAUDE_CONFIG` 时只加载该文件。
-- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪从用户配置读取。
+- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪、MCP从用户配置读取。
 - 项目 `.env` 仅补充模型配置、日志级别与格式、步数、审批超时和压缩参数。配置文件路径、工作空间范围、全局事件、连接地址与追踪等请通过启动环境或可信用户配置设置。
 - 仓库根目录的 `config.toml` **不会自动加载**；需要时设置 `MYCLAUDE_CONFIG=config.toml`，或复制到 `~/.myclaude/config.toml`。
 - 未知的顶层键或已知表内的未知键会直接报错退出。

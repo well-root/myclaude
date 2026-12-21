@@ -46,7 +46,10 @@ class McpClient:
                             args:list[str],
                             env:dict[str, str]|None=None,
                             )->None:
-        merged_env = {**os.environ, **(env or {})}
+        merged_env = {k: v for k, v in os.environ.items() if k.upper() in {
+            "PATH", "PATHEXT", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG"
+        }}
+        merged_env.update(env or {})
         self._proc = await asyncio.create_subprocess_exec(
             command,
             *args,
@@ -82,6 +85,11 @@ class McpClient:
         )
         await self._notify("notifications/initialized", {})
 
+    async def _notify(self, method: str, params: dict[str, Any]) -> None:
+        # Notifications carry no id and must not wait for a reply.
+        async with self._lock:
+            await self._write_line(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}))
+
     # 列出 MCP server 提供的工具定义
     async def list_tools(self) -> list[McpToolDef]:
         response = await self._call("tools/list", {})
@@ -102,6 +110,8 @@ class McpClient:
             "tools/call",
             {"name": name, "arguments": arguments},
         )
+        if response.get("isError"):
+            raise McpToolError("MCP tool reported failure")
         parts: list[str] = []
         for item in response.get("content", []):
             if item.get("type") == "text":
@@ -119,7 +129,7 @@ class McpClient:
                     break
                 stderr_line=line.decode(errors="replace").rsplit()
                 if stderr_line:
-                    log.debug("mcp stderr line: %s", stderr_line)
+                    log.debug("mcp: stderr output received")
 
         except asyncio.CancelledError:
             pass
@@ -142,6 +152,7 @@ class McpClient:
             except Exception:
                 try:
                     self._proc.kill()
+                    await self._proc.wait()
                 except Exception:
                     pass
         elif self._transport == "tcp":
@@ -166,7 +177,7 @@ class McpClient:
                 try:
                     msg = json.loads(line)
                 except json.JSONDecodeError:
-                    log.debug("mcp: ignoring non-JSON line: %r", line[:200])
+                    log.debug("mcp: ignoring non-JSON line")
                     continue
                 msg_id = msg.get("id")
                 if msg_id is None:
@@ -219,10 +230,3 @@ class McpClient:
             line = data.decode(errors="replace").strip()
             if line:
                 return line
-
-
-
-
-
-
-

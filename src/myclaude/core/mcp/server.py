@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import asyncio
 
 from myclaude.core.config import McpServerConfig
 from myclaude.core.mcp.client import McpClient
@@ -19,19 +20,25 @@ class McpServerManager:
     # 依次连接每个 MCP server，发现工具后缓存；失败时记录日志并跳过
     async def start_all(self, servers: list[McpServerConfig]) -> None:
         for cfg in servers:
+            client = McpClient()
             try:
-                client = await self._connect(cfg)
-                tool_defs = await client.list_tools()
-                for tool_def in tool_defs:
-                    self._tools.append(McpTool(client, cfg.name, tool_def))
+                async with asyncio.timeout(15):
+                    if cfg.transport == "stdio":
+                        await client.connect_stdio(cfg.command, cfg.args, cfg.env or None)
+                    elif cfg.transport == "tcp":
+                        await client.connect_tcp(cfg.host, cfg.port)
+                    else:
+                        raise ValueError("unsupported MCP transport")
+                    definitions = await client.list_tools()
+                tools = [McpTool(client, cfg.name, definition) for definition in definitions]
                 self._clients[cfg.name] = client
-                log.info(
-                    "mcp: server '%s' connected, %d tool(s) discovered",
-                    cfg.name,
-                    len(tool_defs),
-                )
-            except Exception:
-                log.exception("mcp: server '%s' failed to start, skipping", cfg.name)
+                self._tools.extend(tools)
+            except asyncio.CancelledError:
+                await client.close()
+                raise
+            except Exception as exc:
+                await client.close()
+                log.warning("mcp: %s could not start (%s)", cfg.name, type(exc).__name__)
 
     # 将所有已发现的 MCP 工具注册到指定 registry
     def register_tools(self, registry: ToolRegistry) -> None:
@@ -52,20 +59,4 @@ class McpServerManager:
                 log.warning("mcp: error closing server '%s'", name)
         self._clients.clear()
 
-    # 根据 transport 类型建立连接
-    async def _connect(self, cfg: McpServerConfig) -> McpClient:
-        client = McpClient()
-        if cfg.transport == "stdio":
-            if not cfg.command:
-                raise ValueError(
-                    f"mcp server '{cfg.name}': stdio transport requires 'command'"
-                )
-            await client.connect_stdio(cfg.command, cfg.args, cfg.env or None)
-        elif cfg.transport == "tcp":
-            await client.connect_tcp(cfg.host, cfg.port)
-        else:
-            raise ValueError(
-                f"mcp server '{cfg.name}': unknown transport '{cfg.transport}'"
-            )
-        return client
-
+        self._tools.clear()
