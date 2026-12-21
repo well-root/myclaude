@@ -101,6 +101,22 @@ async def test_restore_only_current_project_and_preserve_history(home):
         store.restore_chat(Workspace(), a.id, fork.id)
 
 
+def test_permission_editor_refreshes_live_daemon_and_is_project_scoped(home):
+    path = home / "policy.toml"
+    live, editor = [PermissionManager(policy_file=path) for _ in range(2)]
+    here = Workspace()
+    (home/"sub").mkdir()
+    assert live.evaluate("bash", {}) == "ask"
+    editor.update_policy(here, "bash", "allow")
+    assert live.evaluate("bash", {}) == "allow"
+    assert live.evaluate("bash", {}, workspace=Workspace(home/"sub")) == "ask"
+    editor.update_policy(here, "bash", "deny")
+    assert live.evaluate("bash", {}) == "deny"
+    editor.update_policy(here, "bash", "revoke")
+    assert live.evaluate("bash", {}) == "ask"
+    assert "bash" not in live.list_policy(here)
+
+
 async def test_renaming_archived_chat_stays_in_its_project(home):
     store = SessionStore(home/"sessions")
     sm = SessionManager(store, lambda: None, EventBus())

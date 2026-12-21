@@ -184,7 +184,7 @@ uv run myclaude core stop
 
 | 命令 | 进程形态 | 职责 |
 |---|---|---|
-| `myclaude` | 短生命周期 CLI | `ping` / `chat` / `run` / `trace` / `core start\|status\|stop` |
+| `myclaude` | 短生命周期 CLI | 运行任务、对话、会话恢复、权限管理、追踪及 Core 管理 |
 | `myclaude-core` | 前台守护进程（也可 `python -m myclaude.core`） | 持有会话、模型连接、工具执行、权限与追踪 |
 | `myclaude-tui` | Textual 客户端（`python -m myclaude.tui`） | 流式对话界面，连接已运行的守护进程 |
 
@@ -218,6 +218,7 @@ uv run myclaude core start
 | `myclaude sessions` | `[--rename ID TITLE]` | 列出本项目的本地聊天，支持重命名已关闭的会话 |
 | `myclaude resume` | `[ID]` | 用指定聊天的历史、笔记和摘要开始新会话，省略 ID 时选择最近一条 |
 | `myclaude continue` | — | 继续本项目最近一次聊天 |
+| `myclaude permissions` | `[list]` 或 `allow/deny/revoke TOOL` | 查看、允许、拒绝或撤销当前项目的永久规则 |
 | `myclaude run` | `--goal TEXT`（必填） | 一次性 headless 运行，`run.finished` 非 success 时退出码为 1 |
 | `myclaude trace` | `[RUN_ID]`、`--layer {ipc,event,llm}`、`--direction {...}`、`--raw`、`--follow/-f` | 读取并过滤 NDJSON 追踪 |
 | `myclaude core start` | — | 探测端口后启动分离守护进程并写 PID |
@@ -249,6 +250,7 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 | 点击已完成的工具卡片 | 展开 / 收起参数、输出与耗时 |
 
 - 输入 `/` 会列出内置命令和已加载的技能。用 `/sessions` 查看当前项目历史，`/resume ID` 继续聊天，也可以启动 `myclaude-tui --resume ID`。
+- `/permissions` 显示本项目的规则，支持 `/permissions deny bash` 和 `/permissions revoke bash` 等操作。
 - `/compact [focus]` 在客户端侧调用 `session.compact`。
 - `myclaude-tui --replay RUN_ID` 会先回放指定 run 的事件，再创建新会话。默认事件日志仅保留元数据，继续对话请使用 `--resume`。
 - 断线后每 2 秒自动重连；重连会创建**新会话**，不会恢复旧对话。
@@ -352,7 +354,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 
 - 只有 `ask` 会发起审批。可选决策包括 `allow_once`、`always_allow`、`deny_once`、`always_deny`。
 - 永久允许和拒绝保存在用户目录 `~/.myclaude/policies/<SHA-256>.toml` 的 `[always]` 表中。文件名取自规范化后的项目绝对路径，文件内标明项目目录。同一根目录的会话共享决策，父子目录、同名项目和移动后的项目分别授权。单次决策不写入缓存或文件。
-- 升级后重启 Core。旧 `~/.myclaude/policy.toml` 保持原样，仅继承 `[always]` 中的拒绝。旧允许失效，按项目重新审批。Core 不加载仓库提供的授权。撤销某条永久决策时，在对应用户策略文件中移除该工具的条目并重启 Core。
+- 升级后重启 Core。旧 `~/.myclaude/policy.toml` 保持原样，仅继承 `[always]` 中的拒绝。旧允许失效，按项目重新审批。Core 不加载仓库提供的授权。用 `myclaude permissions revoke TOOL` 撤销项目规则，下一次权限判断时生效。项目规则无法撤销旧全局拒绝。
 - 项目策略文件损坏或记录的目录不匹配时，该项目暂停执行工具。若永久决策保存失败，允许仅对本次调用生效，拒绝在当前 Core 进程中继续有效。可检查策略目录的写权限及 Core 日志。
 - 审批默认等待 60 秒，超时按拒绝处理。只有所属会话的连接可以答复。无效选项不会消耗审批请求，已答复或失效的审批不能再次使用。
 
@@ -384,7 +386,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 
 ```
 src/myclaude/
-├── cli/              # CLI 客户端：main + commands/{ping,chat,run,trace,core}
+├── cli/              # CLI 客户端与会话、权限管理命令
 ├── core/
 │   ├── app.py        # 守护进程入口：RPC 注册、总线、生命周期
 │   ├── runner.py     # 单次 run 编排：上下文、工具注册表、事件、持久化

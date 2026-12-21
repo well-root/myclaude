@@ -52,16 +52,43 @@ class PermissionManager:
         legacy = load_policy_file(self.policy_file) if self.policy_file is not None else {}
         self._legacy_denied = {name for name, value in legacy.items() if value == "deny"}
         self._projects: dict[Workspace, dict[str, str]] = {}
+        self._versions = {}
         self.timeout_s = timeout_s
 
+    def _version(self, path: Path):
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            return None
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+
     def _decisions(self, workspace: Workspace) -> dict[str, str]:
-        if workspace not in self._projects:
-            decisions = {}
-            if self.policy_file is not None:
-                path = project_policy_path(self.policy_file, workspace)
-                decisions = load_policy_file(path, workspace=workspace)
-            self._projects[workspace] = decisions
+        if self.policy_file is None:
+            return self._projects.setdefault(workspace, {})
+        path = project_policy_path(self.policy_file, workspace)
+        version = self._version(path)
+        if workspace not in self._projects or version != self._versions.get(workspace):
+            self._projects[workspace] = load_policy_file(path, workspace=workspace)
+            self._versions[workspace] = version
         return self._projects[workspace]
+
+    def list_policy(self, workspace: Workspace) -> dict[str, str]:
+        return {**self._decisions(workspace), **dict.fromkeys(self._legacy_denied, "deny (global)")}
+
+    def update_policy(self, workspace: Workspace, name: str, action: str) -> None:
+        if not name.strip() or action not in {"allow", "deny", "revoke"}:
+            raise ValueError("Expected a tool name and allow, deny or revoke")
+        if name in self._legacy_denied:
+            raise ValueError("Global denial cannot be changed per project")
+        data = self._decisions(workspace).copy()
+        if action == "revoke":
+            data.pop(name, None)
+        else:
+            data[name] = action
+        if self.policy_file is not None:
+            path = project_policy_path(self.policy_file, workspace)
+            save_policy_file(data, path, workspace=workspace)
+        self._projects[workspace] = data
 
     def evaluate(
         self, tool_name: str, params: dict[str, Any], session_id: str = "",
@@ -181,7 +208,3 @@ class PermissionManager:
                     "permission: cancel pending tool_use_id=%s reason=%s", uid, reason
                 )
                 req.future.set_result("deny_once")
-
-
-
-

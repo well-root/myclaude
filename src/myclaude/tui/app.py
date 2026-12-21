@@ -20,7 +20,7 @@ from textual.widgets import Label, Static, TextArea
 from myclaude.core.runs import read_run_events
 from myclaude.core.skills.loader import SkillLoader
 from myclaude.core.workspace import Workspace
-from myclaude.cli.commands.projects import chats, restore, history_store
+from myclaude.cli.commands.projects import chats, permissions, restore, history_store
 from myclaude.core.transport.socket_client import (
     IpcError,
     SocketClient,
@@ -638,6 +638,7 @@ class MyClaudeTuiApp(App[None]):
         items: list[tuple[str, str]] = [
             ("compact", "compress context window"), ("stop", "stop this run (Ctrl+X)"),
             ("sessions", "list local chats"), ("resume", "continue a chat by ID"),
+            ("permissions", "list, allow, deny or revoke a tool"),
         ]
         try:
             loader = SkillLoader(self._workspace)
@@ -767,7 +768,11 @@ class MyClaudeTuiApp(App[None]):
             if cmd == "/stop":
                 await self.action_stop()
                 return
-            if cmd == "/sessions":
+            if cmd == "/permissions":
+                if len(args) > 2:
+                    raise ValueError("Use /permissions [list|allow|deny|revoke] [tool]")
+                result = permissions(self._workspace, *args)
+            elif cmd == "/sessions":
                 result = "\n".join(f"{s.id}  {s.updated_at}  {s.title!r}" for s in chats(self._workspace))
             elif not self._session_id or not self._client or self._busy:
                 result = "Wait for this run to finish"
@@ -791,7 +796,7 @@ class MyClaudeTuiApp(App[None]):
         content = event.value.strip()
         if not content:
             return
-        if content.split()[0] in {"/sessions", "/resume", "/stop"}:
+        if content.split()[0] in {"/sessions", "/resume", "/permissions", "/stop"}:
             event.text_area.text = ""
             await self._local_command(content)
             return

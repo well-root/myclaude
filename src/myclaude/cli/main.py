@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from myclaude.cli.commands.projects import chats, history_store
+from myclaude.cli.commands.projects import chats, permissions, history_store
 from myclaude.core.workspace import Workspace
 import sys
 from myclaude.cli.commands.chat import cmd_chat
@@ -71,6 +71,9 @@ def main()->None:
     subparsers.add_parser("continue", help="Continue the latest local chat")
     resume = subparsers.add_parser("resume", help="Continue a chat in a new session")
     resume.add_argument("session_id", nargs="?")
+    policy = subparsers.add_parser("permissions", help="Manage this project's saved tool permissions")
+    policy.add_argument("action", choices=["list", "allow", "deny", "revoke"], nargs="?", default="list")
+    policy.add_argument("tool", nargs="?")
     args = parser.parse_args()
 
 
@@ -81,7 +84,12 @@ def main()->None:
     config = get_config()
     setup_logging(config)
 
-    if args.command in {"sessions", "resume", "continue"}:
+    if args.command == "permissions":
+        try:
+            print(permissions(Workspace(), args.action, args.tool))
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+    elif args.command in {"sessions", "resume", "continue"}:
         if getattr(args, "rename", None):
             try:
                 history_store().rename_chat(Workspace(), *args.rename)

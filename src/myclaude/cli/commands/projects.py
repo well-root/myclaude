@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from myclaude.core.permissions import PermissionManager
 from myclaude.core.session import SessionStore
 from myclaude.core.workspace import Workspace
 
@@ -19,3 +20,16 @@ def restore(workspace: Workspace, source: str, created: dict) -> None:
     if workspace != Workspace(Path(created["workspace_root"])):
         raise ValueError("Core selected a different workspace")
     history_store().restore_chat(workspace, source, created["session_id"])
+
+
+def permissions(workspace: Workspace, action: str = "list", tool: str | None = None) -> str:
+    manager = PermissionManager(policy_file=Path.home() / ".myclaude" / "policy.toml")
+    if action != "list":
+        if not tool:
+            raise ValueError("Expected tool name")
+        manager.update_policy(workspace, tool, action)
+    elif tool:
+        raise ValueError("Use permissions list without a tool name")
+    rows = manager.list_policy(workspace)
+    return "\n".join([str(workspace.root), *(f"{k}  {v}" for k,v in sorted(rows.items()))]
+                     + ([] if rows else ["No saved decisions"]))
