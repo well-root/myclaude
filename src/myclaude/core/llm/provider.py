@@ -114,18 +114,14 @@ class AnthropicProvider:
 
             )
         )
+        stop_reason = final_message.stop_reason or "unknown_stop"
         tool_calls:list[ToolCallBlock]=[]
-        for block in final_message.content:
+        for block in (final_message.content if stop_reason == "tool_use" else []):
             if block.type=="tool_use":
                 tool_calls.append(
                     ToolCallBlock(id=block.id,name=block.name,input=dict(block.input))
                 )
 
-        #把end_turn和其他七七八八的作为中止的有效信息 maxtoken作为终止轮处理
-
-        stop_reason=final_message.stop_reason or "end_turn"
-        if stop_reason not in ("end_turn","tool_use"):
-            stop_reason="end_turn"
 
         return LLMResponse(
             stop_reason=stop_reason,
@@ -141,4 +137,3 @@ class AnthropicProvider:
 
 
         )
-

@@ -78,7 +78,7 @@ class AgentLoop:
             blocks: list[dict[str, object]] = []
             if response.text:
                 blocks.append({"type": "text", "text": response.text})
-            for tc in response.tool_calls:
+            for tc in (response.tool_calls if response.stop_reason == "tool_use" else []):
                 blocks.append(
                     {
                         "type": "tool_use",
@@ -110,9 +110,13 @@ class AgentLoop:
                     )
 
             #最终的检查部分
-            if response.stop_reason=="end_turn":
+            if response.stop_reason in ("end_turn", "stop_sequence"):
                 context.result=response.text or ""
                 context.mark_success()
+            elif response.stop_reason != "tool_use":
+                context.mark_failure(response.stop_reason or "unknown_stop")
+            elif not response.tool_calls:
+                context.mark_failure("missing_tool_call")
             elif self.registry.stop_requested.is_set():
                 context.mark_failure("client_disconnected")
             elif context.step>=context.max_steps:
@@ -134,4 +138,3 @@ class AgentLoop:
                     run_id=context.run_id,step=context.step,ts=_now()
                 )
             )
-
