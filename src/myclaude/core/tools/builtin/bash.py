@@ -1,6 +1,7 @@
 #bash 执行工具
 from __future__ import  annotations
-import asyncio
+from myclaude.core.config import ShellConfig
+from myclaude.core.shell import execute_shell
 
 from pydantic import ConfigDict,Field,BaseModel
 
@@ -44,48 +45,20 @@ class BashTool(WorkspaceTool):
     }
 
 
-    #执行shell 合并标准命令和标准错误命令，超时返回错误
-    async def invoke(self,params:dict[str,object]) ->ToolResult:
-        p=BashParams.model_validate(params)
-        command=p.command
-        timeout=p.timeout
+    def __init__(self, workspace=None, *, shell: ShellConfig | None = None):
+        super().__init__(workspace)
+        self.shell = shell or ShellConfig()
+        if self.shell.mode == "docker":
+            self.description = "Run /bin/sh in a network-free container with a read-only project snapshot."
 
-
+    async def invoke(self, params: dict[str, object]) -> ToolResult:
+        p = BashParams.model_validate(params)
         try:
-            proc = await asyncio.create_subprocess_shell(
-                command,
-                cwd=self.workspace.root,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
-            try:
-                stdout_bytes, _ = await asyncio.wait_for(
-                    proc.communicate(), timeout=timeout
-                )
-            except TimeoutError:
-                proc.kill()
-                await proc.communicate()
-                return ToolResult(
-                    content=f"[timeout after {timeout}s]",
-                    is_error=True,
-                    error_type="timeout",
-                )
-        except Exception as exc:
-            return ToolResult(
-                content=str(exc),
-                is_error=True,
-                error_type="runtime_error",
-            )
-
-        output=stdout_bytes.decode("utf-8",errors="replace")
-        if len(stdout_bytes)>MAX_OUTPUT_BYTES:
-            output = output[:MAX_OUTPUT_BYTES] + "\n[truncated]"
-
-        returncode=proc.returncode or 0
-        if returncode != 0:
-            return ToolResult(
-                content=f"[exit {returncode}]\n{output}",
-                is_error=True,
-                error_type="runtime_error",
-            )
+            code, output = await execute_shell(self.workspace, self.shell, p.command, p.timeout)
+        except TimeoutError:
+            return ToolResult(f"[timeout after {p.timeout}s]", is_error=True, error_type="timeout")
+        except (OSError, ValueError) as exc:
+            return ToolResult(str(exc), is_error=True, error_type="runtime_error")
+        if code:
+            return ToolResult(f"[exit {code}] {output}", is_error=True, error_type="runtime_error")
         return ToolResult(content=output or "[no output]")

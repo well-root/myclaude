@@ -5,7 +5,8 @@ import os
 from dotenv import dotenv_values
 import tomllib
 from dataclasses import dataclass,field
-from typing import Any
+from typing import Any, Literal
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from myclaude.core.workspace import Workspace
 
@@ -70,6 +71,19 @@ class McpConfig:
 
 
 
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class ShellConfig(Settings):
+    mode: Literal["local", "docker"] = "local"
+    image: str = Field("alpine:3.21", pattern=r"^[A-Za-z0-9][A-Za-z0-9_./:@-]*$")
+    cpus: float = Field(1, gt=0)
+    memory_mb: int = Field(512, ge=32)
+    pids: int = Field(128, ge=4)
+    snapshot_mb: int = Field(128, ge=1)
+
+
 #定义myclaudeconfig
 @dataclass
 class myclaudeconfig:
@@ -83,6 +97,7 @@ class myclaudeconfig:
     permission:PermissionConfig=field(default_factory=PermissionConfig)
     compaction:CompactionConfig=field(default_factory=CompactionConfig)
     mcp:McpConfig=field(default_factory=McpConfig)
+    shell: ShellConfig = field(default_factory=ShellConfig)
 
 
 
@@ -132,7 +147,7 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
             except tomllib.TOMLDecodeError as e:
                 raise SystemExit(f"Config parse error({config_path}): {e}") from e
             if position:
-                for section in ("core", "logging", "mcp", "trace"):
+                for section in ("core", "logging", "mcp", "shell", "trace"):
                     data.pop(section, None)
             _apply_toml(config, data)
     _apply_env(config)
@@ -140,9 +155,15 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
 
 #解析toml文件并且写入config,若有错误推出进程
 def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
-    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp"}
+    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp","shell"}
     if unknown:
         raise SystemExit(f"Unknown top-level config keys: {', '.join(sorted(unknown))}")
+    for name, cls in (("shell", ShellConfig),):
+        if name in data:
+            try:
+                setattr(config, name, cls.model_validate(data[name]))
+            except ValidationError as exc:
+                raise SystemExit(f"Invalid [{name}] settings: {exc.errors(include_input=False)}") from exc
     if "core" in data:
         core=data["core"]
         if not isinstance(core,dict):

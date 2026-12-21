@@ -257,6 +257,10 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 
 ---
 
+## P1 使用与实现
+
+见 [P1 功能、配置和验证](P1.md)。默认保留本地 Shell，Docker 隔离模式需要显式开启。升级后请重启 Core。
+
 ## ⚙️ 配置
 
 ### 加载优先级
@@ -266,7 +270,7 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 ```
 
 - 设置 `MYCLAUDE_CONFIG` 时只加载该文件。
-- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪、MCP从用户配置读取。
+- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪、MCP、Shell从用户配置读取。
 - 项目 `.env` 仅补充模型配置、日志级别与格式、步数、审批超时和压缩参数。配置文件路径、工作空间范围、全局事件、连接地址与追踪等请通过启动环境或可信用户配置设置。
 - 仓库根目录的 `config.toml` **不会自动加载**；需要时设置 `MYCLAUDE_CONFIG=config.toml`，或复制到 `~/.myclaude/config.toml`。
 - 未知的顶层键或已知表内的未知键会直接报错退出。
@@ -295,6 +299,14 @@ file = "~/.myclaude/traces/daemon.jsonl"
 include_llm_payload = false
 max_bytes = 10485760
 backups = 5
+
+[shell]
+mode = "local"                       # 可选 "docker"，不会自动拉取镜像
+image = "alpine:3.21"
+cpus = 1.0
+memory_mb = 512
+pids = 128
+snapshot_mb = 128
 
 [permission]
 timeout_s = 60.0                      # 0 表示一直等待
@@ -390,6 +402,7 @@ src/myclaude/
 ├── core/
 │   ├── app.py        # 守护进程入口：RPC 注册、总线、生命周期
 │   ├── runner.py     # 单次 run 编排：上下文、工具注册表、事件、持久化
+│   ├── shell.py      # 本地命令与 Docker 沙箱
 │   ├── workspace.py  # 会话根目录、允许范围与相对路径解析
 │   ├── loop.py       # ReAct 循环：LLM ↔ 工具
 │   ├── config.py     # 默认值 / TOML / .env / 环境变量
@@ -429,6 +442,7 @@ uv run python scripts/s1_selftest.py
 - `tests/unit/test_cli_chat.py` 验证 CLI 交互审批、超时和退出。 `tests/unit/test_provider_failures.py` 验证模型配置错误、单次任务失败和 Core 存活。
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
+- `tests/unit/test_p1_*.py` 覆盖三批 P1 功能。真实容器验证另用 `uv run python scripts/p1_docker_selftest.py`，需要本机 Docker Linux 引擎和已缓存的镜像，具体步骤见 [P1.md](P1.md)。
 
 ---
 

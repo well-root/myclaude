@@ -26,6 +26,7 @@ from myclaude.core.tools.builtin.task_update import TaskUpdateTool
 from myclaude.core.tools.builtin.write_file import WriteFileTool
 from myclaude.core.tools.registry import ToolRegistry
 from myclaude.core.workspace import Workspace
+from myclaude.core.config import ShellConfig
 
 if TYPE_CHECKING:
     from myclaude.core.llm.base import LLMProvider
@@ -94,6 +95,7 @@ class SpawnAgentTool(BaseTool):
             stop_requested: asyncio.Event | None = None,
             include_payload: bool = False,
             root_run_id: str | None = None,
+            shell: ShellConfig | None = None,
     )->None:
         self._workspace = workspace or Workspace()
         self._stop_requested = stop_requested
@@ -102,6 +104,7 @@ class SpawnAgentTool(BaseTool):
         self._parent_bus = parent_bus
         self._parent_run_id = parent_run_id
         self._root_run_id = root_run_id or parent_run_id
+        self._shell = shell
         self._permission_manager = permission_manager
         self._max_steps = max_steps
         self._task_registry = task_registry
@@ -219,7 +222,10 @@ class SpawnAgentTool(BaseTool):
 
         registry = ToolRegistry(self._workspace, stop_requested=self._stop_requested)
         for tool_type in (ReadFileTool, BashTool, WriteFileTool, ListDirTool):
-            t = tool_type(self._workspace)
+            if tool_type is BashTool:
+                t = BashTool(self._workspace, shell=self._shell)
+            else:
+                t = tool_type(self._workspace)
             if _allowed(t.name):
                 registry.register(t)
 
@@ -248,6 +254,7 @@ class SpawnAgentTool(BaseTool):
                 stop_requested=registry.stop_requested,
                 include_payload=self._include_payload,
                 root_run_id=self._root_run_id,
+                shell=self._shell,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)

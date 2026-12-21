@@ -270,7 +270,7 @@ class AgentRunner:
         registry = ToolRegistry(workspace, stop_requested=session.stop_requested if session else None)
         for tool in (
             ReadFileTool(workspace),
-            BashTool(workspace),
+            BashTool(workspace, shell=self.config.shell),
             WriteFileTool(workspace),
             ListDirTool(workspace),
         ):
@@ -310,6 +310,7 @@ class AgentRunner:
                         max_steps=max_steps,
                         workspace=workspace,
                         task_registry=self.task_registry,
+                        shell=self.config.shell,
                         stop_requested=registry.stop_requested,
                         include_payload=self.config.trace.include_llm_payload,
                         runs_dir=runs_dir,
