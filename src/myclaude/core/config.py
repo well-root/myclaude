@@ -83,6 +83,14 @@ class BudgetConfig(Settings):
     output_per_million: float = Field(0, ge=0)
 
 
+class LimitConfig(Settings):
+    model_calls: int = Field(4, ge=1)
+    model_calls_per_session: int = Field(2, ge=1)
+    shells: int = Field(2, ge=1)
+    background: int = Field(8, ge=1)
+    background_per_session: int = Field(3, ge=1)
+
+
 class ShellConfig(Settings):
     mode: Literal["local", "docker"] = "local"
     image: str = Field("alpine:3.21", pattern=r"^[A-Za-z0-9][A-Za-z0-9_./:@-]*$")
@@ -106,6 +114,7 @@ class myclaudeconfig:
     compaction:CompactionConfig=field(default_factory=CompactionConfig)
     mcp:McpConfig=field(default_factory=McpConfig)
     budget: BudgetConfig = field(default_factory=BudgetConfig)
+    limits: LimitConfig = field(default_factory=LimitConfig)
     shell: ShellConfig = field(default_factory=ShellConfig)
 
 
@@ -156,7 +165,7 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
             except tomllib.TOMLDecodeError as e:
                 raise SystemExit(f"Config parse error({config_path}): {e}") from e
             if position:
-                for section in ("core", "logging", "mcp", "shell", "budget", "trace"):
+                for section in ("core", "logging", "mcp", "shell", "limits", "budget", "trace"):
                     data.pop(section, None)
             _apply_toml(config, data)
     _apply_env(config)
@@ -164,10 +173,10 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
 
 #解析toml文件并且写入config,若有错误推出进程
 def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
-    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp","budget","shell"}
+    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp","budget","limits","shell"}
     if unknown:
         raise SystemExit(f"Unknown top-level config keys: {', '.join(sorted(unknown))}")
-    for name, cls in (("shell", ShellConfig), ("budget", BudgetConfig)):
+    for name, cls in (("limits", LimitConfig), ("shell", ShellConfig), ("budget", BudgetConfig)):
         if name in data:
             try:
                 setattr(config, name, cls.model_validate(data[name]))

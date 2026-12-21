@@ -1,6 +1,8 @@
 #bash 执行工具
 from __future__ import  annotations
+from contextlib import nullcontext
 from myclaude.core.config import ShellConfig
+from myclaude.core.resources import Scheduler
 from myclaude.core.shell import execute_shell
 
 from pydantic import ConfigDict,Field,BaseModel
@@ -45,16 +47,19 @@ class BashTool(WorkspaceTool):
     }
 
 
-    def __init__(self, workspace=None, *, shell: ShellConfig | None = None):
+    def __init__(self, workspace=None, *, shell: ShellConfig | None = None,
+                 scheduler: Scheduler | None = None):
         super().__init__(workspace)
         self.shell = shell or ShellConfig()
+        self.scheduler = scheduler
         if self.shell.mode == "docker":
             self.description = "Run /bin/sh in a network-free container with a read-only project snapshot."
 
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         p = BashParams.model_validate(params)
         try:
-            code, output = await execute_shell(self.workspace, self.shell, p.command, p.timeout)
+            async with self.scheduler.shells if self.scheduler else nullcontext():
+                code, output = await execute_shell(self.workspace, self.shell, p.command, p.timeout)
         except TimeoutError:
             return ToolResult(f"[timeout after {p.timeout}s]", is_error=True, error_type="timeout")
         except (OSError, ValueError) as exc:

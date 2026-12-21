@@ -1,10 +1,10 @@
-"""Session and per-turn accounting used by every model call."""
+"""Daemon-wide slots and per-turn accounting used by every model call."""
 from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict, dataclass
 
-from myclaude.core.config import BudgetConfig
+from myclaude.core.config import BudgetConfig, LimitConfig
 from myclaude.core.llm.base import LLMProvider
 from myclaude.core.llm.types import LLMResponse
 
@@ -38,12 +38,20 @@ class Usage:
         return {**asdict(self), "tokens": self.tokens}
 
 
+class Scheduler:
+    def __init__(self, limits: LimitConfig) -> None:
+        self.limits = limits
+        self.models = asyncio.Semaphore(limits.model_calls)
+        self.shells = asyncio.Semaphore(limits.shells)
+
+
 class ManagedProvider:
     """One instance per root run, shared with its subagents and compactor."""
-    def __init__(self, inner: LLMProvider, budget: BudgetConfig,
+    def __init__(self, inner: LLMProvider, scheduler: Scheduler, budget: BudgetConfig,
                  usage: Usage, slots: asyncio.Semaphore, stop: asyncio.Event,
                  *, turn: Usage | None = None) -> None:
         self.inner = inner
+        self.scheduler = scheduler
         self.budget = budget
         self.session = usage
         self.turn = turn if turn is not None else Usage()
@@ -57,7 +65,8 @@ class ManagedProvider:
                     or (b.max_cost_per_session and self.session.cost >= b.max_cost_per_session))
 
     async def chat(self, *args, **kwargs) -> LLMResponse:
-        async with self.slots:
+        # Release both slots before invoking tools, particularly spawn_agent.
+        async with self.slots, self.scheduler.models:
             if self.stop.is_set():
                 raise RuntimeError("Session closed")
             if self.exhausted():

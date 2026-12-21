@@ -39,6 +39,7 @@ from myclaude.core.logging_setup import setup_logging
 from myclaude.core.llm.provider import AnthropicProvider
 from myclaude.core.mcp.server import McpServerManager
 from myclaude.core.runner import AgentRunner
+from myclaude.core.resources import Scheduler
 from myclaude.core.subagent.registry import BackgroundTaskRegistry
 
 from myclaude.core.runs import new_run_id, read_run_events
@@ -372,6 +373,7 @@ class coreAPP:
             tool_result_limit=self.config.compaction.tool_result_limit,
             tool_result_keep=self.config.compaction.tool_result_keep,
         )
+        scheduler = Scheduler(self.config.limits)
 
         def runner_factory():
             return AgentRunner(
@@ -380,7 +382,7 @@ class coreAPP:
                 trace=self.trace,
                 permission_manager=self.permission_manager,
                 mcp_manager=self.mcp_manager,
-                task_registry=self.task_registry,
+                task_registry=self.task_registry, scheduler=scheduler,
             )
 
         self.sessions = SessionManager(

@@ -43,7 +43,7 @@ from myclaude.core.trace.provider import TracingProvider
 from myclaude.core.trace.writer import TraceWriter
 from myclaude.core.mcp.server import McpServerManager
 from myclaude.core.workspace import Workspace
-from myclaude.core.resources import ManagedProvider, Usage
+from myclaude.core.resources import ManagedProvider, Scheduler, Usage
 logger=logging.getLogger(__name__)
 
 def _now()->str:
@@ -73,8 +73,10 @@ class AgentRunner:
             permission_manager:PermissionManager|None = None,
             mcp_manager:McpServerManager|None=None,
             task_registry:BackgroundTaskRegistry|None=None,
+            scheduler: Scheduler | None = None,
     )->None:
         self.config = config
+        self.scheduler = scheduler or Scheduler(config.limits)
         self.bus = bus
         self.provider = provider
         self.extra_handlers = extra_handlers or []
@@ -261,11 +263,14 @@ class AgentRunner:
     def manage_provider(self, provider: LLMProvider, session: Session | None,
                         *, turn: Usage | None = None) -> ManagedProvider:
         if session is None:
-            return ManagedProvider(provider, self.config.budget,
+            return ManagedProvider(provider, self.scheduler, self.config.budget,
                                    Usage(), asyncio.Semaphore(1), asyncio.Event())
         if session.model_slots is None:
-            session.model_slots = asyncio.Semaphore(1)
-        return ManagedProvider(provider, self.config.budget, session.usage,
+            b = self.config.budget
+            limited = b.max_tokens_per_run or b.max_tokens_per_session or b.max_cost_per_session
+            size = 1 if limited else self.scheduler.limits.model_calls_per_session
+            session.model_slots = asyncio.Semaphore(size)
+        return ManagedProvider(provider, self.scheduler, self.config.budget, session.usage,
                                session.model_slots, session.stop_requested, turn=turn)
 
     #工具和任务共享一个Taskmanager
@@ -289,7 +294,7 @@ class AgentRunner:
         registry = ToolRegistry(workspace, stop_requested=session.stop_requested if session else None)
         for tool in (
             ReadFileTool(workspace),
-            BashTool(workspace, shell=self.config.shell),
+            BashTool(workspace, shell=self.config.shell, scheduler=self.scheduler),
             WriteFileTool(workspace),
             ListDirTool(workspace),
         ):
@@ -329,7 +334,7 @@ class AgentRunner:
                         max_steps=max_steps,
                         workspace=workspace,
                         task_registry=self.task_registry,
-                        shell=self.config.shell,
+                        scheduler=self.scheduler, shell=self.config.shell,
                         stop_requested=registry.stop_requested,
                         include_payload=self.config.trace.include_llm_payload,
                         runs_dir=runs_dir,

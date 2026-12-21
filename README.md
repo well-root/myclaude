@@ -270,7 +270,7 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 ```
 
 - 设置 `MYCLAUDE_CONFIG` 时只加载该文件。
-- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪、MCP、Shell、预算从用户配置读取。
+- 否则依次加载 `~/.myclaude/config.toml` 和 `./.myclaude/config.toml`。项目 TOML 可配置模型、步数、审批超时和压缩参数。Core 地址、日志、追踪、MCP、Shell、预算与并发上限从用户配置读取。
 - 项目 `.env` 仅补充模型配置、日志级别与格式、步数、审批超时和压缩参数。配置文件路径、工作空间范围、全局事件、连接地址与追踪等请通过启动环境或可信用户配置设置。
 - 仓库根目录的 `config.toml` **不会自动加载**；需要时设置 `MYCLAUDE_CONFIG=config.toml`，或复制到 `~/.myclaude/config.toml`。
 - 未知的顶层键或已知表内的未知键会直接报错退出。
@@ -306,6 +306,13 @@ max_tokens_per_session = 0
 max_cost_per_session = 0.0
 input_per_million = 0.0
 output_per_million = 0.0
+
+[limits]
+model_calls = 4
+model_calls_per_session = 2
+shells = 2
+background = 8
+background_per_session = 3
 
 [shell]
 mode = "local"                       # 可选 "docker"，不会自动拉取镜像

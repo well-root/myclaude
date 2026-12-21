@@ -27,6 +27,7 @@ from myclaude.core.tools.builtin.write_file import WriteFileTool
 from myclaude.core.tools.registry import ToolRegistry
 from myclaude.core.workspace import Workspace
 from myclaude.core.config import ShellConfig
+from myclaude.core.resources import Scheduler
 
 if TYPE_CHECKING:
     from myclaude.core.llm.base import LLMProvider
@@ -95,6 +96,7 @@ class SpawnAgentTool(BaseTool):
             stop_requested: asyncio.Event | None = None,
             include_payload: bool = False,
             root_run_id: str | None = None,
+            scheduler: Scheduler | None = None,
             shell: ShellConfig | None = None,
     )->None:
         self._workspace = workspace or Workspace()
@@ -104,7 +106,7 @@ class SpawnAgentTool(BaseTool):
         self._parent_bus = parent_bus
         self._parent_run_id = parent_run_id
         self._root_run_id = root_run_id or parent_run_id
-        self._shell = shell
+        self._scheduler, self._shell = scheduler, shell
         self._permission_manager = permission_manager
         self._max_steps = max_steps
         self._task_registry = task_registry
@@ -130,6 +132,11 @@ class SpawnAgentTool(BaseTool):
         if p.subagent_type:
             profile = AgentProfileLoader(self._workspace).load(p.subagent_type)
 
+        if p.run_in_background and self._scheduler:
+            limits = self._scheduler.limits
+            if (self._task_registry.running() >= limits.background
+                    or self._task_registry.running(self._session_id) >= limits.background_per_session):
+                return ToolResult("Background agent limit reached", is_error=True, error_type="busy")
         child_run_id=new_run_id()
         child_context=ExecutionContext(
             run_id=child_run_id,
@@ -223,7 +230,7 @@ class SpawnAgentTool(BaseTool):
         registry = ToolRegistry(self._workspace, stop_requested=self._stop_requested)
         for tool_type in (ReadFileTool, BashTool, WriteFileTool, ListDirTool):
             if tool_type is BashTool:
-                t = BashTool(self._workspace, shell=self._shell)
+                t = BashTool(self._workspace, shell=self._shell, scheduler=self._scheduler)
             else:
                 t = tool_type(self._workspace)
             if _allowed(t.name):
@@ -254,7 +261,7 @@ class SpawnAgentTool(BaseTool):
                 stop_requested=registry.stop_requested,
                 include_payload=self._include_payload,
                 root_run_id=self._root_run_id,
-                shell=self._shell,
+                scheduler=self._scheduler, shell=self._shell,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)

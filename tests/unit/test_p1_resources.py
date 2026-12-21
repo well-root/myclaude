@@ -25,7 +25,7 @@ def project(tmp_path, monkeypatch):
 async def test_children_share_parent_tokens_and_budget(project):
     cfg = myclaudeconfig()
     _apply_toml(cfg, {"budget":{"max_tokens_per_run":10,"input_per_million":2,
-                                "output_per_million":5}})
+                                "output_per_million":5}, "limits":{"model_calls":1}})
     calls = []
 
     class Provider:
@@ -54,6 +54,29 @@ async def test_children_share_parent_tokens_and_budget(project):
     assert s.usage.tokens == 10 and s.usage.cost == pytest.approx(0.000026)
     await manager.seed_message(s.id,"second",run_id="second")
     assert results[-1] is None and s.usage.tokens == 15
+
+
+async def test_simultaneous_sessions_queue_model_calls(project):
+    cfg = myclaudeconfig()
+    _apply_toml(cfg, {"limits":{"model_calls":1}})
+    from myclaude.core.resources import Scheduler
+    scheduler = Scheduler(cfg.limits)
+    active = peak = 0
+
+    class Provider:
+        async def chat(self, **kwargs):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(.05)
+            active -= 1
+            return LLMResponse("end_turn", text="done")
+
+    mgr = SessionManager(SessionStore(project/"sessions"), lambda:AgentRunner(
+        cfg,provider=Provider(),scheduler=scheduler), EventBus())
+    chats = [await mgr.create("chat") for _ in range(4)]
+    await asyncio.gather(*(mgr.seed_message(s.id,"go") for s in chats))
+    assert peak == 1 and all(len(awaitable.run_ids) == 1 for awaitable in chats)
 
 
 async def test_session_budget_stops_next_request(project):
@@ -128,12 +151,44 @@ def test_snapshot_excludes_sensitive_hidden_and_hardlinks(project):
 
 
 @pytest.mark.parametrize("data", [
-    {"budget":{"max_tokens_per_session":-1}},
+    {"budget":{"max_tokens_per_session":-1}},{"limits":{"shells":0}},
     {"shell":{"mode":"oops"}},{"budget":{"max_cost_per_session":2}},
 ])
 def test_invalid_limits_fail_early(data):
     with pytest.raises(SystemExit):
         _apply_toml(myclaudeconfig(),data)
+
+
+async def test_background_limits_reject_until_finished(project):
+    from myclaude.core.resources import Scheduler
+    from myclaude.core.subagent import SpawnAgentTool, BackgroundTaskRegistry
+    cfg = myclaudeconfig()
+    _apply_toml(cfg, {"limits":{"background":2,"background_per_session":1}})
+    gate = asyncio.Event()
+
+    class Provider:
+        async def chat(self, **kwargs):
+            await gate.wait()
+            return LLMResponse("end_turn", text="ok")
+
+    registry = BackgroundTaskRegistry()
+    scheduler = Scheduler(cfg.limits)
+
+    async def start(sid):
+        tool = SpawnAgentTool(Provider(), EventBus(), "parent", None, 2, registry,
+                              project / "runs", sid, scheduler=scheduler)
+        return await tool.invoke({"description":"demo", "prompt":"hello", "run_in_background":True})
+
+    try:
+        assert not (await start("a")).is_error
+        assert (await start("a")).error_type == "busy"
+        assert not (await start("b")).is_error
+        assert (await start("c")).error_type == "busy"
+        gate.set()
+        await asyncio.gather(*(t for t, _ in registry.all()))
+        assert not (await start("c")).is_error
+    finally:
+        await registry.cancel_all()
 
 
 async def test_docker_driver_sees_snapshot_only_and_cleans_up(project, monkeypatch):
@@ -159,3 +214,31 @@ async def test_docker_driver_sees_snapshot_only_and_cleans_up(project, monkeypat
     temp, files, argv = json.loads(result.content)
     assert files == ["safe.py"] and not Path(temp).exists()
     assert "--network=none" in argv and "--read-only" in argv and "--memory=512m" in argv
+
+
+async def test_shell_limit_is_shared_and_released_on_cancel(project,monkeypatch):
+    from myclaude.core.resources import Scheduler
+    from myclaude.core.tools.builtin import bash
+    cfg = myclaudeconfig()
+    _apply_toml(cfg, {"limits":{"shells":1}})
+    scheduler = Scheduler(cfg.limits)
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def execute(workspace, shell, command, timeout):
+        calls.append(command)
+        entered.set()
+        await release.wait()
+        return 0,"complete"
+
+    monkeypatch.setattr(bash, "execute_shell", execute)
+    first = asyncio.create_task(BashTool(scheduler=scheduler).invoke({"command":"first"}))
+    await asyncio.wait_for(entered.wait(), 2)
+    next_task = asyncio.create_task(BashTool(scheduler=scheduler).invoke({"command":"second"}))
+    await asyncio.sleep(0)
+    assert calls == ["first"]
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    release.set()
+    assert (await asyncio.wait_for(next_task, 2)).content == "complete"

@@ -28,6 +28,10 @@ class BackgroundTaskRegistry:
         return self._tasks.get((session_id, run_id))
 
 
+    def running(self, session_id: str | None = None) -> int:
+        return sum(not task.done() for (sid, _), (task, _) in self._tasks.items()
+                   if session_id is None or sid == session_id)
+
     def all(self)->list[tuple[asyncio.Task[None],ExecutionContext]]:
         return list(self._tasks.values())
 
