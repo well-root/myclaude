@@ -32,7 +32,32 @@ async def call(registry, name, data, approval=None):
                              permission_manager=manager, session_id="session")
 
 
+async def test_edit_exact_match_keeps_bom_and_crlf(registry):
+    file = registry.workspace.root / "a.py"
+    file.write_bytes(b"\xef\xbb\xbf# hi\r\nold\r\nline\r\n")
+    result = await call(registry, "edit_file", {
+        "path": "a.py", "old_string": "old\nline", "new_string": "new\ntext",
+    }, lambda e: "allow_once")
+    assert not result.is_error
+    assert file.read_bytes() == b"\xef\xbb\xbf# hi\r\nnew\r\ntext\r\n"
+
+
+async def test_edit_ambiguous_and_missing_text_fail_before_approval(registry):
+    file = registry.workspace.root / "a.txt"
+    file.write_text("one one", encoding="utf8")
+    seen = []
+    data = {"path":"a.txt", "old_string":"one", "new_string":"two"}
+    for old in ("one", "missing", ""):
+        result = await call(registry, "edit_file", {**data, "old_string":old},
+                            lambda e: seen.append(e) or "allow_once")
+        assert result.is_error
+    assert not seen and file.read_text() == "one one"
+    result = await call(registry, "edit_file", {**data, "replace_all":True}, lambda e: "allow_once")
+    assert not result.is_error and file.read_text() == "two two"
+
+
 @pytest.mark.parametrize("tool,params", [
+    ("edit_file", {"old_string":"before", "new_string":"after"}),
     ("write_file", {"content":"after\n"}),
 ])
 async def test_diff_preview_is_shown_and_stale_writes_are_rejected(registry, tool, params, capsys):
@@ -50,3 +75,24 @@ async def test_diff_preview_is_shown_and_stale_writes_are_rejected(registry, too
     await ChatPrinter().handle(prompts[0])
     assert "+after" in capsys.readouterr().out
     assert result.is_error and path.read_text() == "newer content"
+
+
+async def test_denied_edit_does_not_modify_file_or_expose_credentials(registry):
+    path = registry.workspace.root / "note.txt"
+    path.write_text("password=private_marker\n")
+    previews = []
+    result = await call(registry, "edit_file", {
+        "path":"note.txt", "old_string":"private_marker", "new_string":"new_marker",
+    }, lambda e: previews.append(e.param_preview) or "deny_once")
+    assert result.error_type == "permission_denied"
+    assert previews and "private_marker" not in previews[0] and "new_marker" not in previews[0]
+    assert path.read_text() == "password=private_marker\n"
+
+
+@pytest.mark.parametrize("name,params", [
+    ("edit_file", {"path":"secret.key", "old_string":"x", "new_string":"y"}),
+])
+async def test_new_tools_refuse_protected_paths_before_prompt(registry, name, params):
+    seen = []
+    result = await call(registry, name, params, lambda e: seen.append(e) or "allow_once")
+    assert result.error_type == "permission_denied" and not seen

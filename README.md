@@ -41,7 +41,8 @@ Agent 采用 ReAct 循环：模型返回 `tool_use` 就执行工具并回填 `to
 **🧰 Agent 能力**
 
 - ReAct 工具循环，支持步数上限（默认 20）。
-- 内置工具：`read_file`、`write_file`、`list_dir`、`bash`、任务管理（`task_create/update/list/get`）、会话笔记 `note_save`。
+- 项目文件工具包括 `read_file`、`write_file`、`edit_file`、`list_dir`。
+- 其他工具包括 `bash`、任务管理（`task_create/update/list/get`）和会话笔记 `note_save`。
 - 权限网关支持 `allow` / `deny` / `ask` 三态。永久决策仅对当前项目生效。
 - Markdown 技能：`/name args` 触发，支持 `allowed_tools` 白名单与 `$ARGUMENTS` 替换；内置 `init`、`orchestrate`、`review`、`summarize`。
 - 子代理：`spawn_agent` / `agent_result`，支持同步与后台执行，嵌套深度上限 2；内置 planner / executor / reviewer 角色。
@@ -373,7 +374,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | 工具 | 默认策略 |
 |---|---|
 | `read_file`、`list_dir`、`note_save` | `allow` |
-| `bash`、`write_file` | `ask` |
+| `bash`、`write_file`、`edit_file` | `ask` |
 | 其他未登记工具（含任务工具、`spawn_agent`、MCP 工具） | `ask` |
 
 权限预判和工具执行共用 `permissions/policy.py` 的 `evaluate()`。预判时向 `PermissionManager.evaluate()` 传入与执行时相同的 `workspace` 和 `session_id`。
