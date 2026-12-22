@@ -1,11 +1,14 @@
 #这个是llm的格式化
 from __future__ import     annotations
 
+import json
 import os
-from datetime import UTC,datetime
-
+from datetime import UTC, datetime
 from typing import Any
+
 import anthropic
+
+from myclaude.core.config import LlmConfig
 
 from myclaude.core.bus.events import LLMModelSelectedEvent,LLMTokenEvent,LLMUserEvent
 from myclaude.core.events.bus import EventBus
@@ -33,7 +36,7 @@ class MissingApiKeyError(RuntimeError):
 
 
 class AnthropicProvider:
-    def __init__(self,model:str,client:Any=None)->None:
+    def __init__(self,model:str | LlmConfig,client:Any=None)->None:
         if client is None:
             api_key=os.environ.get("ANTHROPIC_API_KEY")
             if not api_key or not api_key.strip():
@@ -42,7 +45,18 @@ class AnthropicProvider:
 
         else:
             self._client=client
-        self._model=model
+        self._routing = model if isinstance(model, LlmConfig) else LlmConfig(default_model=model)
+
+    def _select(self, messages, system: str | None, run_id: str) -> str:
+        cfg = self._routing
+        if cfg.router == "rule_based":
+            if run_id == "compact" and cfg.compact_model:
+                return cfg.compact_model
+            if cfg.long_context_model:
+                size = len(system or "") + len(json.dumps(messages, ensure_ascii=False))
+                if size >= cfg.long_context_chars:
+                    return cfg.long_context_model
+        return cfg.default_model
 
     #流式调用
     async def chat(
@@ -55,8 +69,9 @@ class AnthropicProvider:
             step:int=0,#仅为了满足规范 这里根本不会使用
             system:str|None=None,
     )->LLMResponse:
+        model = self._select(messages, system, run_id)
         await bus.publish(
-            LLMModelSelectedEvent(run_id=run_id,model=self._model,strategy="static",ts=_now()),
+            LLMModelSelectedEvent(run_id=run_id, model=model, strategy=self._routing.router, ts=_now()),
 
         )
 
@@ -74,7 +89,7 @@ class AnthropicProvider:
 
 
         kwargs:dict[str,object]={
-            "model":self._model,
+            "model":model,
             "max_tokens":4096,
             "system":system,
             "messages":messages,
@@ -99,7 +114,7 @@ class AnthropicProvider:
 
         # 本次 prompt 的实际规模 = 未缓存输入 + 缓存命中 + 本次写入缓存
         prompt_tokens = usage.input_tokens + cache_read + cache_write
-        context_pct = prompt_tokens / _context_window(self._model)
+        context_pct = prompt_tokens / _context_window(model)
 
 
         await bus.publish(

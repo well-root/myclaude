@@ -389,7 +389,7 @@ class coreAPP:
             store, runner_factory=runner_factory, bus=self.bus,
             # 只有真正执行 /compact 时才创建 provider，避免无 API key 时 daemon 启动失败
             provider_factory=lambda session: runner_factory().manage_provider(
-                AnthropicProvider((session.config or self.config).llm.default_model), session
+                AnthropicProvider((session.config or self.config).llm), session
             ),
         )
 

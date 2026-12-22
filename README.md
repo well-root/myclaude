@@ -297,6 +297,10 @@ max_steps = 20
 
 [llm]
 default_model = "deepseek-flash"
+router = "static"                    # 可选 rule_based
+long_context_chars = 32000
+long_context_model = ""
+compact_model = ""
 
 [trace]
 enabled = true

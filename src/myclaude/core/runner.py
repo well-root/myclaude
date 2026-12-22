@@ -159,9 +159,7 @@ class AgentRunner:
                     workspace.resolve_path(".myclaude/context.md")
                 )
                 failure_reason = "llm_error"
-                base_provider:LLMProvider= (self.provider or AnthropicProvider(
-                    config.llm.default_model
-                ))
+                base_provider:LLMProvider= (self.provider or AnthropicProvider(config.llm))
                 #开始埋trace
                 provider:LLMProvider=base_provider
                 if self.trace is not None:

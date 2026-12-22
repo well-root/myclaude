@@ -27,7 +27,10 @@ class AgentConfig:
 @dataclass
 class LlmConfig:
     default_model: str = _DEFAULT_MODEL
-    router: str = "static"  # "static" | "rule_based" (S4) | "cost_budget" (S6)
+    router: str = "static"
+    long_context_model: str = ""
+    long_context_chars: int = 32000
+    compact_model: str = ""
 
 @dataclass
 class TraceConfig:
@@ -239,15 +242,25 @@ def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
         llm = data["llm"]
         if not isinstance(llm, dict):
             raise SystemExit("Config error: [llm] must be a table")
-        unknown_llm = set(llm.keys()) - {"default_model", "router"}
+        model_fields = ("default_model", "router", "long_context_model", "compact_model")
+        unknown_llm = set(llm) - {*model_fields, "long_context_chars"}
         if unknown_llm:
             raise SystemExit(f"Unknown [llm] keys: {', '.join(sorted(unknown_llm))}")
-        for key in ("default_model", "router"):
+        if "long_context_chars" in llm:
+            size = llm["long_context_chars"]
+            if type(size) is not int or size <= 0:
+                raise SystemExit("Config error: llm.long_context_chars must be a positive integer")
+            config.llm.long_context_chars = size
+        for key in model_fields:
             if key in llm:
                 val = llm[key]
                 if not isinstance(val, str):
                     raise SystemExit(f"Config error: llm.{key} must be a string")
-                setattr(config.llm, key, val)
+                if key == "router" and val not in ("static", "rule_based"):
+                    raise SystemExit("Config error: llm.router must be static or rule_based")
+                if key == "default_model" and not val.strip():
+                    raise SystemExit("Config error: llm.default_model cannot be empty")
+                setattr(config.llm, key, val.strip())
 
 
     if "trace" in data:
