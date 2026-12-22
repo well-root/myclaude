@@ -6,6 +6,7 @@ from myclaude.core.tools.builtin.task_get import TaskGetTool
 from myclaude.core.tools.builtin.task_list import TaskListTool
 from myclaude.core.tools.builtin.task_update import TaskUpdateTool
 from myclaude.core.tools.builtin.write_file import EditFileTool, WriteFileTool
+from myclaude.core.tools.builtin.search import GlobTool, GrepTool
 from myclaude.core.tools.builtin.note_save import NoteSaveTool
 
 __all__ = [
@@ -18,5 +19,7 @@ __all__ = [
     "TaskUpdateTool",
     "WriteFileTool",
     "EditFileTool",
+    "GlobTool",
+    "GrepTool",
     "NoteSaveTool",
 ]

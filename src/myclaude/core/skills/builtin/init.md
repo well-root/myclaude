@@ -3,6 +3,8 @@ name: init
 description: 分析当前项目，生成 .myclaude/context.md 初始内容
 allowed_tools:
   - read_file
+  - glob
+  - grep
   - list_dir
   - write_file
   - bash

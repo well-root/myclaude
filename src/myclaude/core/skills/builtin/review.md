@@ -3,6 +3,8 @@ name: review
 description: 对指定路径做代码审查，输出严重/建议/可选三级分类
 allowed_tools:
   - read_file
+  - glob
+  - grep
   - list_dir
   - bash
 ---

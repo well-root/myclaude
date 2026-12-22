@@ -41,7 +41,7 @@ Agent 采用 ReAct 循环：模型返回 `tool_use` 就执行工具并回填 `to
 **🧰 Agent 能力**
 
 - ReAct 工具循环，支持步数上限（默认 20）。
-- 项目文件工具包括 `read_file`、`write_file`、`edit_file`、`list_dir`。
+- 项目文件工具包括 `read_file`、`write_file`、`edit_file`、`list_dir`、`glob` 和 `grep`。
 - 其他工具包括 `bash`、任务管理（`task_create/update/list/get`）和会话笔记 `note_save`。
 - 权限网关支持 `allow` / `deny` / `ask` 三态。永久决策仅对当前项目生效。
 - Markdown 技能：`/name args` 触发，支持 `allowed_tools` 白名单与 `$ARGUMENTS` 替换；内置 `init`、`orchestrate`、`review`、`summarize`。
@@ -366,14 +366,14 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 ## 工具重试规则
 
 - 每次 `invoke_tool()` 默认只执行一次。Shell、文件写入、任务修改、笔记、子代理和 MCP 工具均不自动重试。
-- `read_file`、`list_dir`、`task_get`、`task_list` 在工具类中声明 `max_retries = 2`。仅遇到临时阻塞（`BlockingIOError` 或 `transient_error`）或限流（`RateLimitedError` 或 `rate_limited`）时，分别等待 2 秒和 4 秒后重试。超时、拒绝授权、参数错误和普通运行错误直接返回。
+- `read_file`、`list_dir`、`glob`、`grep`、`task_get`、`task_list` 在工具类中声明 `max_retries = 2`。仅遇到临时阻塞（`BlockingIOError` 或 `transient_error`）或限流（`RateLimitedError` 或 `rate_limited`）时，分别等待 2 秒和 4 秒后重试。超时、拒绝授权、参数错误和普通运行错误直接返回。
 - 同一次调用只发送一个最终成功或失败事件。失败事件的 `attempt` 从 1 开始计数。结果通知失败会记入日志，保留工具的执行结果，不再调用工具。
 
 ## 🔐 权限模型
 
 | 工具 | 默认策略 |
 |---|---|
-| `read_file`、`list_dir`、`note_save` | `allow` |
+| `read_file`、`list_dir`、`glob`、`grep`、`note_save` | `allow` |
 | `bash`、`write_file`、`edit_file` | `ask` |
 | 其他未登记工具（含任务工具、`spawn_agent`、MCP 工具） | `ask` |
 

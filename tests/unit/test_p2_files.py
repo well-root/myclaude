@@ -91,8 +91,47 @@ async def test_denied_edit_does_not_modify_file_or_expose_credentials(registry):
 
 @pytest.mark.parametrize("name,params", [
     ("edit_file", {"path":"secret.key", "old_string":"x", "new_string":"y"}),
+    ("glob", {"path":"../", "pattern":"**/*"}),
+    ("grep", {"path":".ssh", "pattern":"secret"}),
 ])
 async def test_new_tools_refuse_protected_paths_before_prompt(registry, name, params):
     seen = []
     result = await call(registry, name, params, lambda e: seen.append(e) or "allow_once")
     assert result.error_type == "permission_denied" and not seen
+
+
+
+
+async def test_project_search_globs_filters_and_revalidates_index(registry):
+    root = registry.workspace.root
+    for name in ("a.py", "src/b.py", "src/msg.txt", "src/private.key", ".ssh/id", ".git/config",
+                 "node_modules/bad.py", ".venv/internal.py"):
+        file = root / name
+        file.parent.mkdir(exist_ok=True)
+        file.write_text("line\nFindMe\n", encoding="utf8")
+    (root / "binary.bin").write_bytes(b"\0FindMe")
+    (root / "alias.py").hardlink_to(root / "src/private.key")
+    found = await call(registry, "glob", {"pattern":"**/*.py"})
+    assert found.content.splitlines() == ["a.py", "src/b.py"]
+    (root / "src/c.py").write_text("FindMe")
+    again = await call(registry, "glob", {"pattern":"src/*.py"})
+    assert "src/c.py" in again.content and "a.py" not in again.content
+    rows = await call(registry, "grep", {"pattern":"findme", "ignore_case": True})
+    assert len(rows.content.splitlines()) == 4
+    assert "src/b.py:2:FindMe" in rows.content and "a.py:2:FindMe" in rows.content
+    scoped = await call(registry, "grep", {"path":"src", "pattern":"FindMe", "glob":"*.py"})
+    assert "src/c.py:1" in scoped.content and "msg.txt" not in scoped.content
+
+
+async def test_search_is_bounded_and_refuses_escaping_patterns(registry):
+    for i in range(4):
+        (registry.workspace.root / f"item{i}").write_text("hello\n")
+    limited = await call(registry, "grep", {"pattern":"hello","limit":2})
+    assert limited.content.count(":1:hello") == 2 and "truncated" in limited.content
+    assert (await call(registry, "glob", {"pattern":"../*"})).is_error
+
+
+async def test_grep_continues_after_oversized_line(registry):
+    (registry.workspace.root / "long.txt").write_bytes(b"a" * 90000 + b"\nmatch\n")
+    result = await call(registry, "grep", {"pattern":"match"})
+    assert "long.txt:2:match" in result.content

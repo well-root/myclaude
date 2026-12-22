@@ -49,7 +49,7 @@ def _requires_shell_review(command: str) -> bool:
 def blocked_file_request(
     tool_name: str, params: dict[str, Any], workspace: Workspace | None
 ) -> bool:
-    if tool_name not in {"read_file", "write_file", "edit_file", "list_dir"} or "path" not in params:
+    if tool_name not in {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep"} or "path" not in params:
         return False
     path = params["path"]
     return not isinstance(path, str) or not (workspace or Workspace()).can_access(path)
@@ -65,6 +65,8 @@ DEFAULT_POLICIES: dict[str, ToolPolicy] = {
     "bash":       ToolPolicy(default=PermissionDecision.ASK),
     "write_file": ToolPolicy(default=PermissionDecision.ASK),
     "edit_file":  ToolPolicy(default=PermissionDecision.ASK),
+    "glob":       ToolPolicy(default=PermissionDecision.ALLOW),
+    "grep":       ToolPolicy(default=PermissionDecision.ALLOW),
     "read_file":  ToolPolicy(default=PermissionDecision.ALLOW),
     "list_dir":   ToolPolicy(default=PermissionDecision.ALLOW),
     "note_save":  ToolPolicy(default=PermissionDecision.ALLOW),

@@ -38,6 +38,8 @@ from myclaude.core.tools.builtin import (
     TaskUpdateTool,
     WriteFileTool,
     EditFileTool,
+    GlobTool,
+    GrepTool,
 )
 from myclaude.core.tools.registry import ToolRegistry
 from myclaude.core.trace.provider import TracingProvider
@@ -299,6 +301,8 @@ class AgentRunner:
             BashTool(workspace, shell=self.config.shell, scheduler=self.scheduler),
             WriteFileTool(workspace),
             EditFileTool(workspace),
+            GlobTool(workspace),
+            GrepTool(workspace),
             ListDirTool(workspace),
         ):
 
