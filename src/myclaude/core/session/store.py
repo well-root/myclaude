@@ -4,6 +4,7 @@ import tempfile
 import re
 import shutil
 
+from myclaude.core.task.manager import task_files
 from myclaude.core.workspace import Workspace
 import logging
 from datetime import UTC,datetime
@@ -246,6 +247,14 @@ class SessionStore:
         names = ("thread.jsonl", "summary.json", "notes.md")
         if not (src / "thread.jsonl").is_file() or any((dst / name).exists() for name in names):
             raise ValueError("Missing history or nonempty destination")
+        tasks = src / ".tasks"
+        dest = dst / ".tasks"
+        if dest.exists() or dest.is_symlink() or dest.is_junction():
+            raise ValueError("Destination already has tasks")
+        files = task_files(tasks)
+        if files:
+            dest.mkdir()
+            names += tuple(f".tasks/{f.name}" for f in files)
         for name in names:
             if (src / name).is_file():
                 with (src / name).open("rb") as reader, (dst / name).open("xb") as writer:

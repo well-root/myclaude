@@ -10,6 +10,21 @@ from myclaude.core.task.model import Task, TaskStatus
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
+
+def task_files(directory: Path) -> list[Path]:
+    if directory.is_symlink() or directory.is_junction():
+        raise ValueError("Linked task directory")
+    files = []
+    for path in directory.glob("task_*.json"):
+        if not path.stem[5:].isascii() or not path.stem[5:].isdigit():
+            continue
+        if (path.is_symlink() or path.is_junction() or not path.is_file()
+                or path.stat().st_nlink != 1):
+            raise ValueError("Expected a regular, unlinked task file")
+        files.append(path)
+    return sorted(files, key=lambda p: int(p.stem[5:]))
+
+
 class TaskManager:
     # 初始化：确保目录存在，扫描现有文件确定下一个 ID
     def __init__(self, tasks_dir: Path) -> None:
@@ -17,17 +32,11 @@ class TaskManager:
         self._dir.mkdir(parents=True, exist_ok=True)
         self._next_id = self.max_id() + 1
 
-    #只认数值
     def task_files(self) -> list[Path]:
-        return [
-            p
-            for p in self._dir.glob("task_*.json")
-            if p.stem[5:].isdigit()
-        ]
-#返回最大id
+        return task_files(self._dir)
+
     def max_id(self) -> int:
-        ids = [int(p.stem[5:]) for p in self.task_files()]
-        return max(ids) if ids else 0
+        return max((int(f.stem[5:]) for f in self.task_files()), default=0)
 
     # 读取指定 ID 的任务文件
     def load(self, task_id: int) -> Task:

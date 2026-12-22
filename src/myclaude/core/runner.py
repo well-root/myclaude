@@ -138,8 +138,9 @@ class AgentRunner:
         # 历史消息已经全部在 thread 里，run 结束后只追加新增部分。
         # new_messages 独立于 context.messages，auto compact 不会清空它。
 
-        #每次run就保存一个独立的.tasks目录
-        task_manager = TaskManager(run_path / ".tasks")
+        # Chat turns share a task list. Standalone runs and children stay isolated.
+        task_root = store.session_dir(session.id) if session and store else run_path
+        task_manager = TaskManager(task_root / ".tasks")
 
         async with EventWriter(run_path / "events.jsonl", run_id=run_id,
                                include_payload=self.config.trace.include_llm_payload) as writer:

@@ -261,6 +261,10 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 
 见 [P1 功能、配置和验证](P1.md)。默认保留本地 Shell，Docker 隔离模式需要显式开启。升级后请重启 Core。
 
+## P2 使用与实现
+
+见 [P2 设计、用法与验证](P2.md)。主代理的任务清单跟随会话，恢复聊天时复制到新会话。升级代码后重启 Core。
+
 ## ⚙️ 配置
 
 ### 加载优先级
@@ -404,7 +408,7 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | `~/.myclaude/skills`、`./.myclaude/skills` | 全局 / 项目技能 |
 | `~/.myclaude/context.md`、`./.myclaude/context.md` | 全局 / 项目上下文 |
 
-每次运行的事件和任务分别保存在 `runs/<run-id>/events.jsonl` 和 `runs/<run-id>/.tasks/task_N.json`。压缩时在会话目录写入 `summary_<ts>.md` 供回看，`summary.json` 供下一轮读取。原始对话和摘要包含正文，请保护好用户目录。
+主代理的任务保存在会话目录的 `.tasks/task_N.json`，运行事件保存在 `runs/<run-id>/events.jsonl`。子代理和无会话运行使用自己的运行目录。旧任务留在原位置。压缩时在会话目录写入 `summary_<ts>.md` 供回看，`summary.json` 供下一轮读取。原始对话和摘要包含正文，请保护好用户目录。
 
 ---
 
