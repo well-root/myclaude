@@ -1,9 +1,9 @@
 from __future__ import annotations
 import json
-import tempfile
 import re
 import shutil
 
+from myclaude.core.storage import atomic_json
 from myclaude.core.task.manager import task_files
 from myclaude.core.workspace import Workspace
 import logging
@@ -24,13 +24,6 @@ MessageContent=str|list[dict[str, Any]]
 
 def _now()->str:
     return datetime.now(UTC).isoformat()
-
-def atomic_json(path: Path, data: dict[str, Any]) -> None:
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                     delete=False) as tmp:
-        json.dump(data, tmp, ensure_ascii=False, indent=2)
-    Path(tmp.name).replace(path)
-
 
 class SessionStore:
     #初始化文件来存储根目录；截断阈值可由 [compaction] 配置覆盖

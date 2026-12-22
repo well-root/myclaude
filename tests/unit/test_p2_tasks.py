@@ -63,3 +63,36 @@ async def test_fork_rejects_hardlinked_task_before_copying(home):
     with pytest.raises(ValueError):
         store.restore_chat(Workspace(), source.id, target.id)
     assert store.read_messages(target.id) == []
+
+
+@pytest.mark.parametrize("status", ["in_progress", "completed"])
+def test_unmet_dependency_blocks_status_change(home, status):
+    tasks = TaskManager(home)
+    tasks.create("A")
+    tasks.create("B", blocked_by=[1])
+    with pytest.raises(ValueError):
+        tasks.update(2, status=status)
+    assert tasks.get(2).status == "pending"
+
+
+def test_dependency_cycle_fails_without_mutation(home):
+    tasks = TaskManager(home)
+    tasks.create("A")
+    tasks.create("B", blocked_by=[1])
+    tasks.create("C", blocked_by=[2])
+    with pytest.raises(ValueError):
+        tasks.update(1, add_blocked_by=[3])
+    assert tasks.get(1).blocked_by == []
+
+
+def test_failed_completion_does_not_unblock_dependents(home):
+    tasks = TaskManager(home)
+    tasks.create("A")
+    tasks.create("B", blocked_by=[1])
+    with pytest.raises(ValueError):
+        tasks.update(1, status="completed", add_blocked_by=[99])
+    assert tasks.get(2).blocked_by == [1]
+    tasks.update(1, status="completed")
+    assert tasks.create("C", blocked_by=[1]).blocked_by == []
+    with pytest.raises(ValueError):
+        tasks.update(1, status="pending")
