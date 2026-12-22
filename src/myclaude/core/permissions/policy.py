@@ -49,6 +49,12 @@ def _requires_shell_review(command: str) -> bool:
 def blocked_file_request(
     tool_name: str, params: dict[str, Any], workspace: Workspace | None
 ) -> bool:
+    if tool_name in {"git_commit", "git_diff"}:
+        paths = params.get("paths", [])
+        root = workspace or Workspace()
+        return not isinstance(paths, list) or any(
+            not isinstance(p, str) or not root.can_access(p) for p in paths
+        )
     if tool_name not in {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep"} or "path" not in params:
         return False
     path = params["path"]
@@ -117,6 +123,8 @@ def evaluate(
     saved = (session_decision, persistent_decision)
     if PermissionDecision.DENY in saved:
         return PermissionDecision.DENY
+    if tool_name == "git_commit":
+        return PermissionDecision.DENY if policy.default == PermissionDecision.DENY else PermissionDecision.ASK
     if command and any(re.search(pattern, command) for pattern in policy.deny_patterns):
         return PermissionDecision.DENY
 

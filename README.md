@@ -41,7 +41,7 @@ Agent 采用 ReAct 循环：模型返回 `tool_use` 就执行工具并回填 `to
 **🧰 Agent 能力**
 
 - ReAct 工具循环，支持步数上限（默认 20）。
-- 项目文件工具包括 `read_file`、`write_file`、`edit_file`、`list_dir`、`glob` 和 `grep`。
+- 项目文件工具包括 `read_file`、`write_file`、`edit_file`、`list_dir`、`glob` 和 `grep`。主代理还可用 `git_status`、`git_diff` 和 `git_commit` 操作本地仓库。
 - 其他工具包括 `bash`、任务管理（`task_create/update/list/get`）和会话笔记 `note_save`。
 - 权限网关支持 `allow` / `deny` / `ask` 三态。永久决策仅对当前项目生效。
 - Markdown 技能：`/name args` 触发，支持 `allowed_tools` 白名单与 `$ARGUMENTS` 替换；内置 `init`、`orchestrate`、`review`、`summarize`。
@@ -264,7 +264,7 @@ CLI `chat` 在任务执行期间也可审批。按 `y` 允许一次、`a` 在本
 
 ## P2 使用与实现
 
-见 [P2 设计、用法与验证](P2.md)。主代理的任务清单跟随会话，恢复聊天时复制到新会话。升级代码后重启 Core。
+见 [P2 设计、用法与验证](P2.md)。主代理的任务清单跟随会话，恢复聊天时复制到新会话。新增局部编辑、差异审批、文件搜索、分页读取、可选模型路由、MCP 断线重连和本地 Git 工具。Git 提交逐次审批，仅包含点名的已跟踪文件的全部当前修改。升级代码后重启 Core。
 
 ## ⚙️ 配置
 
@@ -378,7 +378,8 @@ tool_result_keep = 4000               # 字符，必须小于 limit
 | 工具 | 默认策略 |
 |---|---|
 | `read_file`、`list_dir`、`glob`、`grep`、`note_save` | `allow` |
-| `bash`、`write_file`、`edit_file` | `ask` |
+| `bash`、`write_file`、`edit_file`、`git_status`、`git_diff` | `ask` |
+| `git_commit` | 每次单独审批，永久允许无效，拒绝优先 |
 | 其他未登记工具（含任务工具、`spawn_agent`、MCP 工具） | `ask` |
 
 权限预判和工具执行共用 `permissions/policy.py` 的 `evaluate()`。预判时向 `PermissionManager.evaluate()` 传入与执行时相同的 `workspace` 和 `session_id`。
@@ -467,6 +468,7 @@ uv run python scripts/s1_selftest.py
 - 双进程测试会真正启动一个 `python -m myclaude.core` 子进程（随机端口、日志重定向到 `daemon-test.log`）。
 - `scripts/s1_selftest.py` 使用 FakeProvider，不需要 API key，验证工具调用链与事件顺序。
 - `tests/unit/test_p1_*.py` 覆盖三批 P1 功能。真实容器验证另用 `uv run python scripts/p1_docker_selftest.py`，需要本机 Docker Linux 引擎和已缓存的镜像，具体步骤见 [P1.md](P1.md)。
+- `tests/unit/test_p2_*.py` 验证会话任务、子代理结果、差异审批、搜索分页、模型路由、MCP 断线和 Git 提交隔离。Git 测试仅操作临时仓库。
 
 ---
 

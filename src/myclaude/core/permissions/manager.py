@@ -165,6 +165,8 @@ class PermissionManager:
         # A second session can deny the same tool while this prompt is open.
         if self.evaluate(tool_name, params, session_id, workspace=workspace) == PermissionDecision.DENY:
             return False, "auto_deny"
+        if tool_name == "git_commit" and raw == "always_allow":
+            raw = "allow_once"
         if raw in ("always_allow", "always_deny"):
             value = "allow" if raw == "always_allow" else "deny"
             if not self._remember(workspace, tool_name, value):

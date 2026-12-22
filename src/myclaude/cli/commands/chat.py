@@ -24,6 +24,12 @@ _DECISION_MAP = {
 _HELP = "  y=allow once  a=always allow in project  n=deny once  d=always deny in project"
 
 
+def _approval_help(event: dict[str, Any]) -> str:
+    if event["tool_name"] == "git_commit":
+        return "  y=allow once  n=deny once  d=always deny in project"
+    return _HELP
+
+
 class ChatPrinter:
     def __init__(self) -> None:
         self._inline = False
@@ -42,7 +48,7 @@ class ChatPrinter:
         self._ensure_newline()
         event = self.displayed = next(iter(self.pending.values()))
         print(f"[permission] {event['tool_name']}  {event.get('param_preview', '')}")
-        print(_HELP, flush=True)
+        print(_approval_help(event), flush=True)
         self.ready.set()
 
     async def handle(self, event: dict[str, Any]) -> None:
@@ -138,8 +144,8 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter, resume: str 
                     printer.displayed = None
                     continue
                 decision = _DECISION_MAP.get(content.lower())
-                if decision is None:
-                    print(_HELP)
+                if decision is None or (request["tool_name"] == "git_commit" and decision == "always_allow"):
+                    print(_approval_help(request))
                     continue
                 printer.displayed = None
                 printer.pending.pop(uid)

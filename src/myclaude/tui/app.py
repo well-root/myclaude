@@ -100,8 +100,10 @@ class PermissionSelect(Static):
             super().__init__()
 
     # 初始化控件，存储工具 ID（用于 IPC 回复）
-    def __init__(self, tool_use_id: str) -> None:
+    def __init__(self, tool_use_id: str, *, allow_permanent: bool = True) -> None:
         super().__init__("")
+        self._choices = tuple(c for c in self._CHOICES if allow_permanent or c[0] != "always_allow")
+        self._key_map = {k: v for k, v in self._KEY_MAP.items() if allow_permanent or v != "always_allow"}
         self._tool_use_id = tool_use_id
         self._cursor = 0
 
@@ -117,7 +119,7 @@ class PermissionSelect(Static):
     # 生成带光标高亮的选项列表文本
     def _render_ui(self) -> str:
         lines: list[str] = []
-        for i, (_, label, key_hint) in enumerate(self._CHOICES):
+        for i, (_, label, key_hint) in enumerate(self._choices):
             if i == self._cursor:
                 lines.append(
                     f"  [bold cyan]❯ {label}[/bold cyan]  "
@@ -141,19 +143,19 @@ class PermissionSelect(Static):
             event.stop()
             self._cursor = (
                 self._cursor - 1
-            ) % len(self._CHOICES)
+            ) % len(self._choices)
             self.update(self._render_ui())
         elif key in ("down", "j"):
             event.stop()
             self._cursor = (
                 self._cursor + 1
-            ) % len(self._CHOICES)
+            ) % len(self._choices)
             self.update(self._render_ui())
         elif key == "enter":
             event.stop()
-            self._pick(self._CHOICES[self._cursor][0])
+            self._pick(self._choices[self._cursor][0])
         else:
-            decision = self._KEY_MAP.get(key)
+            decision = self._key_map.get(key)
             if decision is not None:
                 event.stop()
                 self._pick(decision)
@@ -696,22 +698,22 @@ class MyClaudeTuiApp(App[None]):
             if select.has_focus:
                 return  # PermissionSelect 有焦点时自行处理
             key = event.key
-            decision = PermissionSelect._KEY_MAP.get(key)
+            decision = select._key_map.get(key)
             if decision:
                 event.stop()
                 select._pick(decision)
             elif key in ("up", "k"):
                 event.stop()
-                select._cursor = (select._cursor - 1) % len(PermissionSelect._CHOICES)
+                select._cursor = (select._cursor - 1) % len(select._choices)
                 select.update(select._render_ui())
             elif key in ("down", "j"):
                 event.stop()
-                select._cursor = (select._cursor + 1) % len(PermissionSelect._CHOICES)
+                select._cursor = (select._cursor + 1) % len(select._choices)
                 select.update(select._render_ui())
             elif key == "enter":
                 event.stop()
                 select._pick(
-                    PermissionSelect._CHOICES[
+                    select._choices[
                         select._cursor
                     ][0]
                 )
@@ -1469,7 +1471,7 @@ class MyClaudeTuiApp(App[None]):
                 prompt.disabled = True
                 prompt.border_title = "permission required"
             self._append(perm_block)
-            select = PermissionSelect(tool_use_id)
+            select = PermissionSelect(tool_use_id, allow_permanent=tool_name != "git_commit")
             self._mount_permission_select(select)
             log.debug(
                 "PermissionSelect mounted before #prompt  pending=%d",
