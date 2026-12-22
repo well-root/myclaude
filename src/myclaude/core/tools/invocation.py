@@ -19,7 +19,7 @@ from myclaude.core.bus.events import (
 from myclaude.core.events.bus import EventBus
 from myclaude.core.llm.types import ToolCallBlock
 from myclaude.core.permissions.policy import blocked_file_request
-from myclaude.core.tools.base import ToolResult
+from myclaude.core.tools.base import ReviewedTool, ToolResult
 from myclaude.core.tools.registry import ToolRegistry
 from myclaude.core.tools.errors import RateLimitedError
 
@@ -124,9 +124,26 @@ async def invoke_tool(
                 "schema_error", str(exc), elapsed(),
             )
 
+    action = None
+    if isinstance(tool, ReviewedTool) and permission_manager is not None:
+        if permission_manager.evaluate(
+            tool.name, tool_call.input, session_id, workspace=registry.workspace
+        ) == "deny":
+            return await _fail(bus, run_id, tool_call, "permission_denied",
+                               "Operation not authorized", elapsed())
+        try:
+            action = await asyncio.wait_for(tool.prepare(dict(tool_call.input)), timeout)
+        except PermissionError:
+            return await _fail(bus, run_id, tool_call, "permission_denied", "Access denied", elapsed())
+        except (ValueError, OSError, RuntimeError) as exc:
+            return await _fail(bus, run_id, tool_call, "runtime_error", str(exc), elapsed())
+
     # 第二道关：权限审批
     if permission_manager is not None:
         async def _emit_permission(raw: dict[str, Any]) -> None:
+            if action is not None:
+                raw["param_preview"] = action.preview
+                raw["params"] = {k: v for k, v in raw["params"].items() if k in ("path", "paths")}
             await bus.publish(PermissionRequestedEvent(**raw, run_id=run_id))
 
         allowed, decision = await permission_manager.check_and_wait(
@@ -174,7 +191,7 @@ async def invoke_tool(
                                elapsed(), attempt=attempt)
         try:
             result = await asyncio.wait_for(
-                tool.invoke(dict(tool_call.input)), timeout=timeout
+                action.execute() if action else tool.invoke(dict(tool_call.input)), timeout=timeout
             )
         except RateLimitedError as exc:
             result = ToolResult(str(exc), is_error=True, error_type="rate_limited")

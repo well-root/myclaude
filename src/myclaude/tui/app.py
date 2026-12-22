@@ -219,6 +219,7 @@ class PermissionBlock(Static):
         if self._resolved:
             return
         self._resolved = True
+        self._param_preview = self._param_preview.partition("\n")[0]
         allowed = decision in ("allow_once", "always_allow")
         icon = (
             "[bold green]✓[/bold green]"

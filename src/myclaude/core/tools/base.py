@@ -2,6 +2,7 @@ from __future__ import  annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import ClassVar
+from collections.abc import Awaitable, Callable
 from pydantic import BaseModel
 from myclaude.core.workspace import Workspace
 @dataclass
@@ -32,3 +33,26 @@ class WorkspaceTool(BaseTool):
     def __init__(self, workspace: Workspace | None = None) -> None:
         self.workspace = workspace or Workspace()
 
+
+@dataclass(frozen=True)
+class PreparedAction:
+    preview: str
+    execute: Callable[[], Awaitable[ToolResult]]
+
+
+class ReviewedTool(WorkspaceTool):
+    """Bind a review to the exact operation, without shared per-tool state."""
+
+    require_explicit_approval = False
+
+    @abstractmethod
+    async def prepare(self, params: dict[str, object]) -> PreparedAction: ...
+
+    async def invoke(self, params: dict[str, object]) -> ToolResult:
+        if self.require_explicit_approval:
+            return ToolResult("Approval required", True, "permission_denied")
+        try:
+            action = await self.prepare(params)
+            return await action.execute()
+        except ValueError as exc:
+            return ToolResult(str(exc), True, "validation_error")
