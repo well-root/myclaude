@@ -1,62 +1,114 @@
+"""One reconnectable channel per trusted MCP server."""
 from __future__ import annotations
 
-import logging
 import asyncio
+import logging
 
 from myclaude.core.config import McpServerConfig
-from myclaude.core.mcp.client import McpClient
+from myclaude.core.mcp.client import McpClient, McpServerUnavailableError, McpToolDef
 from myclaude.core.mcp.tool import McpTool
 from myclaude.core.tools.registry import ToolRegistry
 
 log = logging.getLogger(__name__)
 
 
-# 管理启动、工具发现、注册、关闭
+class _Endpoint:
+    def __init__(self, cfg: McpServerConfig):
+        self.cfg = cfg
+        self.client: McpClient | None = None
+        self.definitions: dict[str, McpToolDef] = {}
+        self.lock = asyncio.Lock()
+        self.closed = False
+
+    async def _disconnect(self) -> None:
+        client, self.client = self.client, None
+        if client:
+            await client.close()
+
+    async def connect(self) -> None:
+        if self.closed:
+            raise McpServerUnavailableError("Server stopped")
+        await self._disconnect()
+        client = McpClient()
+        cfg = self.cfg
+        try:
+            async with asyncio.timeout(15):
+                if cfg.transport == "stdio":
+                    await client.connect_stdio(cfg.command, cfg.args, cfg.env or None)
+                elif cfg.transport == "tcp":
+                    await client.connect_tcp(cfg.host, cfg.port)
+                else:
+                    raise ValueError("unsupported MCP transport")
+                tools = await client.list_tools()
+                definitions = {item.name: item for item in tools}
+                if len(definitions) != len(tools) or "" in definitions:
+                    raise ValueError("Missing or duplicate MCP tool name")
+                if self.closed:
+                    raise McpServerUnavailableError("Server stopped")
+        except (Exception, asyncio.CancelledError):
+            await client.close()
+            raise
+        self.client = client
+        self.definitions = definitions
+
+    async def call(self, definition: McpToolDef, params: dict) -> str:
+        # Serialize discovery and dispatch. Only a future call may reconnect
+        # after an ambiguous failure, never retry a request already sent.
+        async with self.lock:
+            if self.closed:
+                raise McpServerUnavailableError("Server stopped")
+            if self.client is None or not self.client.is_connected():
+                try:
+                    await self.connect()
+                except Exception as exc:
+                    raise McpServerUnavailableError("Reconnect failed") from exc
+            if self.definitions.get(definition.name) != definition:
+                raise McpServerUnavailableError("Tool changed. Start a new turn for the current schema.")
+            assert self.client is not None
+            try:
+                return await self.client.call_tool(definition.name, params)
+            except asyncio.CancelledError:
+                await self._disconnect()
+                raise
+            except (McpServerUnavailableError, OSError, asyncio.IncompleteReadError) as exc:
+                await self._disconnect()
+                raise McpServerUnavailableError("Connection lost, call not replayed") from exc
+
+    async def close(self) -> None:
+        self.closed = True
+        await self._disconnect()
+
+
 class McpServerManager:
     def __init__(self) -> None:
-        self._clients: dict[str, McpClient] = {}
-        self._tools: list[McpTool] = []
+        self._endpoints: dict[str, _Endpoint] = {}
 
-    # 依次连接每个 MCP server，发现工具后缓存；失败时记录日志并跳过
     async def start_all(self, servers: list[McpServerConfig]) -> None:
         for cfg in servers:
-            client = McpClient()
+            endpoint = _Endpoint(cfg)
             try:
-                async with asyncio.timeout(15):
-                    if cfg.transport == "stdio":
-                        await client.connect_stdio(cfg.command, cfg.args, cfg.env or None)
-                    elif cfg.transport == "tcp":
-                        await client.connect_tcp(cfg.host, cfg.port)
-                    else:
-                        raise ValueError("unsupported MCP transport")
-                    definitions = await client.list_tools()
-                tools = [McpTool(client, cfg.name, definition) for definition in definitions]
-                self._clients[cfg.name] = client
-                self._tools.extend(tools)
-            except asyncio.CancelledError:
-                await client.close()
-                raise
+                await endpoint.connect()
             except Exception as exc:
-                await client.close()
                 log.warning("mcp: %s could not start (%s)", cfg.name, type(exc).__name__)
+                continue
+            previous = self._endpoints.get(cfg.name)
+            self._endpoints[cfg.name] = endpoint
+            if previous:
+                await previous.close()
 
-    # 将所有已发现的 MCP 工具注册到指定 registry
     def register_tools(self, registry: ToolRegistry) -> None:
-        for tool in self._tools:
+        for tool in self.get_tools():
             registry.register(tool)
 
-    # 返回已发现的 MCP 工具列表（runner 每次 run 注入新 registry）
     def get_tools(self) -> list[McpTool]:
-        return list(self._tools)
+        return [McpTool(endpoint, name, definition)
+                for name, endpoint in self._endpoints.items()
+                for definition in endpoint.definitions.values()]
 
-    # 关闭所有 MCP 连接并终止 stdio 子进程
     async def stop_all(self) -> None:
-        for name, client in list(self._clients.items()):
+        endpoints, self._endpoints = self._endpoints, {}
+        for name, endpoint in endpoints.items():
             try:
-                await client.close()
-                log.info("mcp: server '%s' closed", name)
+                await endpoint.close()
             except Exception:
                 log.warning("mcp: error closing server '%s'", name)
-        self._clients.clear()
-
-        self._tools.clear()

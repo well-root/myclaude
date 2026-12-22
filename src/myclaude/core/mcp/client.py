@@ -40,6 +40,16 @@ class McpClient:
 
     _STREAM_LIMIT = 64 * 1024 * 1024
 
+    async def call(self, definition: McpToolDef, params: dict) -> str:
+        return await self.call_tool(definition.name, params)
+
+    def is_connected(self) -> bool:
+        if self._reader is None or self._reader.at_eof():
+            return False
+        if self._transport == "stdio":
+            return self._proc is not None and self._proc.returncode is None
+        return self._tcp_writer is not None and not self._tcp_writer.is_closing()
+
     #stdio进行握手
     async def connect_stdio(self,
                             command:str,
