@@ -300,25 +300,4 @@ class AgentResultTool(BaseTool):
     # 查询指定 run_id 的后台任务状态，返回结果或错误
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         p = AgentResultParams.model_validate(params)
-        entry = self._task_registry.get(p.run_id, session_id=self._session_id)
-        if entry is None:
-            return ToolResult(
-                content=f"Unknown run_id: {p.run_id}. Only background subagents can be queried.",
-                is_error=True,
-                error_type="runtime_error",
-            )
-        task, context = entry
-        if not task.done():
-            return ToolResult(content="still running")
-        if task.cancelled():
-            return ToolResult(
-                content="Subagent was cancelled.", is_error=True, error_type="runtime_error"
-            )
-        exc = task.exception()
-        if exc is not None:
-            return ToolResult(
-                content=f"Subagent raised an exception: {exc}",
-                is_error=True,
-                error_type="runtime_error",
-            )
-        return ToolResult(content=context.result or "Subagent completed with no text result.")
+        return self._task_registry.result(self._session_id, p.run_id)

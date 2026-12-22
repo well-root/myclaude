@@ -1,10 +1,16 @@
+import asyncio
+import gc
+import weakref
+
 import pytest
 
 from myclaude.core.config import myclaudeconfig
+from myclaude.core.context import ExecutionContext
 from myclaude.core.events import EventBus
 from myclaude.core.llm.types import LLMResponse, ToolCallBlock
 from myclaude.core.runner import AgentRunner
 from myclaude.core.session import SessionManager, SessionStore
+from myclaude.core.subagent import AgentResultTool, BackgroundTaskRegistry, SpawnAgentTool
 from myclaude.core.task.manager import TaskManager
 from myclaude.core.workspace import Workspace
 
@@ -96,3 +102,36 @@ def test_failed_completion_does_not_unblock_dependents(home):
     assert tasks.create("C", blocked_by=[1]).blocked_by == []
     with pytest.raises(ValueError):
         tasks.update(1, status="pending")
+
+
+async def test_background_refusal_reports_failure_to_parent(home):
+    class Provider:
+        async def chat(self, **kwargs):
+            return LLMResponse("refusal")
+
+    registry = BackgroundTaskRegistry()
+    spawn = SpawnAgentTool(Provider(), EventBus(), "parent", None, 2, registry, home, "chat")
+    await spawn.invoke(dict(description="check", prompt="go", run_in_background=True))
+    task, ctx = registry.all()[0]
+    await task
+    result = await AgentResultTool(registry, session_id="chat").invoke({"run_id":ctx.run_id})
+    assert result.is_error and "refusal" in result.content
+
+
+async def test_finished_results_are_bounded_and_do_not_keep_contexts():
+    registry = BackgroundTaskRegistry()
+    for i in range(70):
+        ctx = ExecutionContext(str(i), "go", 1, result="done", status="success")
+        task = asyncio.create_task(asyncio.sleep(0))
+        registry.register(str(i), task, ctx, session_id="s")
+        ref = weakref.ref(ctx)
+        await task
+    del ctx
+    await asyncio.sleep(0)
+    gc.collect()
+    assert ref() is None
+    query = AgentResultTool(registry, session_id="s")
+    assert (await query.invoke({"run_id":"69"})).content == "done"
+    assert (await query.invoke({"run_id":"0"})).is_error
+    await registry.cancel_session("s")
+    assert (await query.invoke({"run_id":"69"})).is_error

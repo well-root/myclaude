@@ -1,70 +1,90 @@
+"""Running children own live contexts. Completed children keep bounded results."""
 from __future__ import annotations
+
 import asyncio
+from collections import OrderedDict
+
 from myclaude.core.context import ExecutionContext
+from myclaude.core.tools.base import ToolResult
 
-#管理subagent的周期
+
+Key = tuple[str, str]
+
+
 class BackgroundTaskRegistry:
-    def __init__(self)->None:
-        self._roots: dict[tuple[str,str], str] = {}
-        self._tasks: dict[tuple[str, str], tuple[asyncio.Task[None], ExecutionContext]] = {}
+    def __init__(self) -> None:
+        self._roots: dict[Key, str] = {}
+        self._tasks: dict[Key, tuple[asyncio.Task, ExecutionContext]] = {}
+        self._results: OrderedDict[Key, ToolResult] = OrderedDict()
 
+    def register(self, run_id: str, task: asyncio.Task, context: ExecutionContext,
+                 *, session_id: str = "", root_run_id: str = "") -> None:
+        key = session_id, run_id
+        self._roots[key] = root_run_id
+        self._tasks[key] = task, context
+        self._results.pop(key, None)
+        task.add_done_callback(lambda done: self._finish(key, done))
 
+    def _finish(self, key: Key, task: asyncio.Task) -> None:
+        entry = self._tasks.get(key)
+        if not entry or entry[0] is not task:
+            return
+        _, context = self._tasks.pop(key)
+        if task.cancelled():
+            result = ToolResult("Subagent was cancelled.", True, "cancelled")
+        elif (exc := task.exception()) is not None:
+            result = ToolResult(f"Subagent failed ({type(exc).__name__})", True, "runtime_error")
+        elif context.status == "failed":
+            result = ToolResult(f"Subagent failed: {context.reason}", True, "runtime_error")
+        else:
+            text = context.result or "Subagent completed with no text result."
+            result = ToolResult(text if len(text) <= 32768 else text[:32768] + "\n[truncated]")
+        self._results[key] = result
+        own = [k for k in self._results if k[0] == key[0]]
+        if len(own) > 64:
+            self._forget(own[0])
+        if len(self._results) > 256:
+            self._forget(next(iter(self._results)))
 
-    def register(
-            self,
-            run_id:str,
-            task:asyncio.Task[None],
-            context:ExecutionContext,
-            *,
-            session_id: str = "",
-            root_run_id: str = "",
-    )->None:
-        self._roots[session_id, run_id] = root_run_id
-        self._tasks[session_id, run_id] = (task, context)
+    def _forget(self, key: Key) -> None:
+        self._results.pop(key, None)
+        self._roots.pop(key, None)
 
-
-    #查询任务和上下文
-    def get(self, run_id: str, *, session_id: str = "") -> tuple[asyncio.Task, ExecutionContext] | None:
+    def get(self, run_id: str, *, session_id: str = ""):
         return self._tasks.get((session_id, run_id))
 
+    def result(self, session_id: str, run_id: str) -> ToolResult:
+        key = session_id, run_id
+        if entry := self._tasks.get(key):
+            if not entry[0].done():
+                return ToolResult("still running")
+            self._finish(key, entry[0])
+        if key not in self._results:
+            return ToolResult(f"Unknown run_id: {run_id} (missing or expired)", True, "runtime_error")
+        return self._results[key]
 
     def running(self, session_id: str | None = None) -> int:
         return sum(not task.done() for (sid, _), (task, _) in self._tasks.items()
                    if session_id is None or sid == session_id)
 
-    def all(self)->list[tuple[asyncio.Task[None],ExecutionContext]]:
+    def all(self) -> list[tuple[asyncio.Task, ExecutionContext]]:
         return list(self._tasks.values())
 
     async def cancel_session(self, session_id: str) -> None:
-        """Drop finished results too. A sibling session may use the same run ID."""
-        keys = [key for key in self._tasks if key[0] == session_id]
-        await self._cancel(keys)
+        await self._cancel([k for k in self._roots if k[0] == session_id])
 
     async def cancel_run(self, sid: str, rid: str) -> None:
         await self._cancel([k for k, parent in self._roots.items() if k[0] == sid and parent == rid])
 
-    async def _cancel(self, keys: list[tuple[str, str]]) -> None:
+    async def _cancel(self, keys: list[Key]) -> None:
+        tasks = []
         for key in keys:
-            self._roots.pop(key, None)
-        tasks = [self._tasks.pop(key)[0] for key in keys]
-        for task in tasks:
-            if not task.done():
-                task.cancel()
+            self._forget(key)
+            if entry := self._tasks.pop(key, None):
+                entry[0].cancel()
+                tasks.append(entry[0])
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    #取消列出的所有日内瓦
-    async def cancel_all(self)->None:
-        for task,_context in list(self._tasks.values()):
-            if not task.done():
-                task.cancel()
-
-        for task,_context in list(self._tasks.values()):
-            if task.cancelled():
-                continue
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                pass
+    async def cancel_all(self) -> None:
+        await self._cancel(list(self._roots))
