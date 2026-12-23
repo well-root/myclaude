@@ -23,6 +23,22 @@ async def test_map_returns_symbols_and_imports_without_executing_sources(project
     assert "Hidden" not in result
 
 
+async def test_retrieval_is_relevant_refreshes_and_respects_opt_in(project):
+    Path("logic.py").write_text("def parse_data(): pass")
+    Path("noise.py").write_text("class Unrelated: pass")
+    s = Script("ok", "ok")
+    sm, sid, _ = await chat(project, s, retrieve=True)
+    await sm.seed_message(sid, "find parse_data")
+    assert "logic.py" in s.requests[0][0] and "Unrelated" not in s.requests[0][0]
+    Path("logic.py").write_text("class Renamed: pass")
+    await sm.seed_message(sid, "find parse_data")
+    assert "logic.py" not in s.requests[1][0]
+    off = Script("ok")
+    other, sid, _ = await chat(project, off)
+    await other.seed_message(sid, "find Renamed")
+    assert "logic.py" not in off.requests[0][0]
+
+
 async def test_memory_persists_only_for_same_workspace(project):
     sm, sid, _ = await chat(project, Script())
     await sm.control(sid, "/remember Use frozen dataclasses")
@@ -81,3 +97,11 @@ async def test_local_language_server(project, action, expected):
 def test_untrusted_relative_language_executable_rejected():
     with pytest.raises(SystemExit):
         _apply_toml(myclaudeconfig(), {"workflow":{"lsp_command":["./server"]}})
+
+
+async def test_chinese_query_with_embedded_identifier_retrieves_symbol(project):
+    Path("parser.py").write_text("class RequestParser: pass")
+    script = Script("ok")
+    sm, sid, _ = await chat(project, script, retrieve=True)
+    await sm.seed_message(sid, "帮我看看RequestParser的实现")
+    assert "parser.py:1 RequestParser" in script.requests[0][0]

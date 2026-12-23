@@ -98,6 +98,7 @@ class WorkflowConfig(Settings):
     before_write: str = Field("", max_length=2048)
     after_write: str = Field("", max_length=2048)
     auto_review: bool = False
+    retrieve: bool = False
     lsp_command: list[str] = Field(default_factory=list, max_length=64)
 
     @field_validator("lsp_command")

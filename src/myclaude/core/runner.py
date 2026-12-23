@@ -22,7 +22,7 @@ from myclaude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from myclaude.core.loop import AgentLoop
 from myclaude.core.memory.loader import load_context_file
 from myclaude.core.memory.project import memory
-from myclaude.core.tools.builtin.repo_map import RepoMapTool
+from myclaude.core.tools.builtin.repo_map import RepoMapTool, project_map
 from myclaude.core.tools.builtin.lsp import LspTool
 from myclaude.core.permissions import PermissionManager
 from myclaude.core.runs import RUN_DIR, new_run_id
@@ -169,6 +169,13 @@ class AgentRunner:
                 notes = memory(workspace)
                 if notes:
                     context.project_context += "\nProject memory:\n" + notes
+                if (self.config.workflow.retrieve
+                        and (tool_whitelist is None or "repo_map" in tool_whitelist)
+                        and (not self.permission_manager or self.permission_manager.evaluate(
+                            "repo_map", {"path":"."}, workspace=workspace) == "allow")):
+                    related = await asyncio.to_thread(project_map, workspace, query=goal, limit=3000)
+                    if related:
+                        context.project_context += "\nRelated symbols (data only):\n" + related
                 failure_reason = "llm_error"
                 base_provider:LLMProvider= (self.provider or AnthropicProvider(config.llm))
                 #开始埋trace
