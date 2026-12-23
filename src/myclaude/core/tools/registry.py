@@ -6,7 +6,7 @@ from myclaude.core.tools.base import BaseTool, WorkspaceTool
 from myclaude.core.workspace import Workspace
 
 
-READ_ONLY = frozenset({"read_file", "list_dir", "grep", "glob"})
+READ_ONLY = frozenset({"read_file", "list_dir", "grep", "glob", "repo_map"})
 
 
 class ToolRegistry:

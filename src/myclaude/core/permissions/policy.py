@@ -55,7 +55,7 @@ def blocked_file_request(
         return not isinstance(paths, list) or any(
             not isinstance(p, str) or not root.can_access(p) for p in paths
         )
-    if tool_name not in {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "lsp"} or "path" not in params:
+    if tool_name not in {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "lsp", "repo_map"} or "path" not in params:
         return False
     path = params["path"]
     return not isinstance(path, str) or not (workspace or Workspace()).can_access(path)
@@ -72,6 +72,7 @@ DEFAULT_POLICIES: dict[str, ToolPolicy] = {
     "write_file": ToolPolicy(default=PermissionDecision.ASK),
     "edit_file":  ToolPolicy(default=PermissionDecision.ASK),
     "glob":       ToolPolicy(default=PermissionDecision.ALLOW),
+    "repo_map":   ToolPolicy(default=PermissionDecision.ALLOW),
     "grep":       ToolPolicy(default=PermissionDecision.ALLOW),
     "read_file":  ToolPolicy(default=PermissionDecision.ALLOW),
     "list_dir":   ToolPolicy(default=PermissionDecision.ALLOW),

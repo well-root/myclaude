@@ -26,6 +26,7 @@ from myclaude.core.tools.builtin.task_update import TaskUpdateTool
 from myclaude.core.tools.builtin.write_file import EditFileTool, WriteFileTool
 from myclaude.core.tools.builtin.search import GlobTool, GrepTool
 from myclaude.core.tools.registry import ToolRegistry
+from myclaude.core.tools.builtin.repo_map import RepoMapTool
 from myclaude.core.session.checkpoints import current_turn
 from myclaude.core.workspace import Workspace
 from myclaude.core.config import ShellConfig
@@ -232,7 +233,7 @@ class SpawnAgentTool(BaseTool):
             return allowed is None or name in allowed
 
         registry = ToolRegistry(self._workspace, stop_requested=self._stop_requested)
-        for tool_type in (ReadFileTool, BashTool, WriteFileTool, EditFileTool, ListDirTool, GlobTool, GrepTool):
+        for tool_type in (ReadFileTool, BashTool, WriteFileTool, EditFileTool, ListDirTool, GlobTool, GrepTool, RepoMapTool):
             if tool_type is BashTool:
                 t = BashTool(self._workspace, shell=self._shell, scheduler=self._scheduler)
             else:

@@ -8,6 +8,19 @@ from myclaude.core.llm.types import ToolCallBlock
 from .test_p3_workflow import Script, project, chat
 
 
+async def test_map_returns_symbols_and_imports_without_executing_sources(project):
+    Path("logic.py").write_text("import sys\nraise RuntimeError()\nclass Parser:\n    def parse(self): pass\n")
+    Path("invalid.py").write_text("def ")
+    Path(".ssh").mkdir()
+    Path(".ssh/private.py").write_text("class Hidden: pass")
+    s = Script([ToolCallBlock("x", "repo_map", {})], "ok")
+    sm, sid, _ = await chat(project, s)
+    await sm.seed_message(sid, "map")
+    result = s.requests[-1][2][-1]["content"][0]["content"]
+    assert "Parser.parse" in result and "logic.py" in result and "sys" in result
+    assert "Hidden" not in result
+
+
 # Real stdio process, deterministic protocol peer, no third-party LSP installation.
 SERVER = r"""
 import sys,json

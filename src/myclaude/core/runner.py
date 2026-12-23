@@ -21,6 +21,7 @@ from myclaude.core.llm.base import LLMProvider
 from myclaude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from myclaude.core.loop import AgentLoop
 from myclaude.core.memory.loader import load_context_file
+from myclaude.core.tools.builtin.repo_map import RepoMapTool
 from myclaude.core.tools.builtin.lsp import LspTool
 from myclaude.core.permissions import PermissionManager
 from myclaude.core.runs import RUN_DIR, new_run_id
@@ -307,6 +308,7 @@ class AgentRunner:
         registry = ToolRegistry(workspace, stop_requested=session.stop_requested if session else None)
         for tool in (
             ReadFileTool(workspace),
+            RepoMapTool(workspace),
             BashTool(workspace, shell=self.config.shell, scheduler=self.scheduler),
             WriteFileTool(workspace),
             EditFileTool(workspace),
