@@ -96,7 +96,12 @@ class WriteFileTool(ReviewedTool):
                     return ToolResult("File changed during approval. Read it again.", True, "conflict")
                 if before is not None:
                     os.chmod(stream.name, stat.S_IMODE(path.stat().st_mode))
-                os.replace(stream.name, path)
+                from myclaude.core.session.checkpoints import current_turn
+                turn = current_turn.get()
+                if turn:
+                    turn.commit(path, before, after, lambda: os.replace(stream.name, path))
+                else:
+                    os.replace(stream.name, path)
             return ToolResult(f"wrote {len(after)} bytes to {request.path}")
 
         return PreparedAction(preview, execute)

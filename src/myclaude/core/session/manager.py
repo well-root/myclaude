@@ -110,6 +110,8 @@ class SessionManager:
             command = content.split(maxsplit=1)[0].casefold() if content.strip() else ""
             if command in CONTROL_COMMANDS:
                 raise HandlerError(-32602, "Use session.control for local commands")
+            if command == "/plan" and session.journal.active:
+                raise HandlerError(SESSION_BUSY, "Background tasks still running")
             if command == "/plan":
                 session.plan = ""
             planning = session.plan is not None and command != "/approve"
@@ -205,10 +207,19 @@ class SessionManager:
             raise HandlerError(SESSION_CLOSED, "Session closed")
         if self._locks[sid].locked():
             raise HandlerError(SESSION_BUSY, "Session busy")
+        if session.journal.active and content.split()[:1] in (["/undo"], ["/restore"], ["/checkpoint"]):
+            raise HandlerError(SESSION_BUSY, "Background tasks still running")
         if content == "/cancel-plan":
             session.plan = None
             return "Plan cancelled"
-        raise HandlerError(-32602, "Unknown command")
+        if session.plan is not None and content.split()[:1] not in (["/diff"], ["/checkpoints"]):
+            raise HandlerError(-32602, "Read-only plan active")
+        try:
+            if not content.strip():
+                raise ValueError("Missing command")
+            return await session.journal.control(session.workspace, content)
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise HandlerError(-32602, str(exc)) from exc
 
     def cancel_run(self, sid: str, expected: str | None = None) -> str | None:
         current = self._active_runs.get(sid)
@@ -234,6 +245,8 @@ class SessionManager:
         session.stop_requested.set()
         session.status = "closed"
         session.plan = None
+        session.journal.points.clear()
+        session.journal.confirmation = None
         session.updated_at = _now()
         self._store.write_meta(session)
         await self._bus.publish(

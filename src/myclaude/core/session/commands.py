@@ -1,6 +1,6 @@
 """Shared routing for interactive clients and the session manager."""
 CONTROL_COMMANDS = frozenset({
-    "/cancel-plan",
+    "/cancel-plan", "/checkpoint", "/checkpoints", "/undo", "/restore", "/diff",
 })
 
 

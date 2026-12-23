@@ -7,6 +7,7 @@ from typing import Any,Literal
 from myclaude.core.config import myclaudeconfig
 from myclaude.core.workspace import Workspace
 from myclaude.core.resources import Usage
+from myclaude.core.session.checkpoints import Journal
 
 SessionStatus = Literal["active", "waiting_for_input", "closed"]
 SessionMode = Literal["one_shot", "chat"]
@@ -26,6 +27,7 @@ class Session:
     last_turn: Usage = field(default_factory=Usage, repr=False, compare=False)
     model_slots: asyncio.Semaphore | None = field(default=None, repr=False, compare=False)
     plan: str | None = field(default=None, repr=False, compare=False)
+    journal: Journal = field(default_factory=Journal, repr=False, compare=False)
     # Runtime only. Child agents share the same stop signal.
     stop_requested: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 

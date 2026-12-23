@@ -24,6 +24,7 @@ from myclaude.core.memory.loader import load_context_file
 from myclaude.core.permissions import PermissionManager
 from myclaude.core.runs import RUN_DIR, new_run_id
 from myclaude.core.session.model import Session
+from myclaude.core.session.checkpoints import current_turn, Journal, Turn
 from myclaude.core.session.store import SessionStore
 from myclaude.core.subagent import BackgroundTaskRegistry, SpawnAgentTool, AgentResultTool
 from myclaude.core.task.manager import TaskManager
@@ -205,7 +206,12 @@ class AgentRunner:
                                 compact_threshold=config.compaction.auto_threshold,
                                 session_id=session_id_str,
                                 )
-                await loop.run(context)
+                turn = Turn(session.journal if session else Journal(), run_id)
+                token = current_turn.set(turn)
+                try:
+                    await loop.run(context)
+                finally:
+                    current_turn.reset(token)
 
             except MissingApiKeyError:
                 context.mark_failure("missing_api_key")

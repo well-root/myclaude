@@ -26,6 +26,7 @@ from myclaude.core.tools.builtin.task_update import TaskUpdateTool
 from myclaude.core.tools.builtin.write_file import EditFileTool, WriteFileTool
 from myclaude.core.tools.builtin.search import GlobTool, GrepTool
 from myclaude.core.tools.registry import ToolRegistry
+from myclaude.core.session.checkpoints import current_turn
 from myclaude.core.workspace import Workspace
 from myclaude.core.config import ShellConfig
 from myclaude.core.resources import Scheduler
@@ -160,6 +161,8 @@ class SpawnAgentTool(BaseTool):
         run = self._run_child(child_loop, child_context, child_bus, p.description)
         if p.run_in_background:
             task = asyncio.create_task(run)
+            if turn := current_turn.get():
+                turn.track(task)
             self._task_registry.register(child_run_id, task, child_context, session_id=self._session_id, root_run_id=self._root_run_id)
             return ToolResult(
                 content=(

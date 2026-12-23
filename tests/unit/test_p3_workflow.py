@@ -79,7 +79,77 @@ async def test_cancel_plan_requires_new_plan_and_controls_reject_closed(project)
         await sm.seed_message(sid, "/approve")
     await sm.close(sid)
     with pytest.raises(HandlerError):
-        await sm.control(sid, "/cancel-plan")
+        await sm.control(sid, "/checkpoint")
+
+
+async def test_undo_preserves_preexisting_bytes_and_stops_on_user_changes(project):
+    Path("a").write_bytes(b"my draft\r\n")
+    sm, sid, _ = await chat(project, Script([write("a", "one")], "ok", [write("a", "two")], "ok"))
+    await sm.seed_message(sid, "edit")
+    assert "-my draft" in await sm.control(sid, "/diff")
+    await sm.seed_message(sid, "edit")
+    await sm.control(sid, "/undo")
+    assert Path("a").read_bytes() == b"one"
+    Path("a").write_text("user edit")
+    with pytest.raises(HandlerError):
+        await sm.control(sid, "/undo")
+    assert Path("a").read_text() == "user edit"
+    Path("a").write_bytes(b"one")
+    await sm.control(sid, "/undo")
+    assert Path("a").read_bytes() == b"my draft\r\n"
+
+
+async def test_restore_validates_entire_batch_and_requires_explicit_delete(project):
+    Path("a").write_text("old")
+    sm, sid, _ = await chat(project, Script([write("a", "one")], "ok", [write("b", "two")], "ok"))
+    await sm.control(sid, "/checkpoint")
+    await sm.seed_message(sid, "edit")
+    await sm.seed_message(sid, "more")
+    assert "b" in await sm.control(sid, "/checkpoints")
+    assert "--delete-new" in await sm.control(sid, "/restore 1")
+    assert Path("b").exists()
+    Path("b").write_text("changed")
+    with pytest.raises(HandlerError):
+        await sm.control(sid, "/restore 1 --delete-new")
+    assert Path("a").read_text() == "one"
+    Path("b").write_text("two")
+    await sm.control(sid, "/restore 1 --delete-new")
+    assert Path("a").read_text() == "old" and not Path("b").exists()
+
+
+async def test_checkpoint_released_on_close(project):
+    s = Script([write("a","changed")], "ok")
+    sm, sid, _ = await chat(project, s)
+    await sm.seed_message(sid, "edit")
+    await sm.close(sid)
+    assert not sm._get_session(sid).journal.points
+
+
+async def test_real_clients_isolate_controls_and_support_workflow_rpc(project, running_daemon):
+    import asyncio
+    from myclaude.core.transport.socket_client import SocketClient, IpcError
+    first, other = [SocketClient(*running_daemon) for _ in range(2)]
+    readers = []
+    try:
+        for client in (first, other):
+            await client.connect()
+            readers.append(asyncio.create_task(client.run_event_loop()))
+        sid = (await first.send_command("session.create", {}))["session_id"]
+        args = {"session_id":sid,"content":"/checkpoint"}
+        with pytest.raises(IpcError):
+            await other.send_command("session.control", args)
+        assert "1" in (await first.send_command("session.control", args))["text"]
+        with pytest.raises(IpcError, match="No plan"):
+            await first.send_command("session.workflow", {**args,"content":"/approve"})
+        await first.send_command("session.close", {"session_id": sid})
+        with pytest.raises(IpcError):
+            await first.send_command("session.control", args)
+    finally:
+        for client in (first, other):
+            await client.close()
+        await asyncio.gather(*readers)
+
+
 async def test_cli_never_falls_back_to_normal_chat_on_old_core(project, monkeypatch):
     from myclaude.cli.commands import chat as cli
     from .test_cli_chat import supply
@@ -101,3 +171,31 @@ async def test_cli_never_falls_back_to_normal_chat_on_old_core(project, monkeypa
     supply(monkeypatch, "/plan something")
     await cli._chat_session(old, cli.ChatPrinter())
     assert old.messages == []
+
+
+async def test_checkpoint_handles_many_small_files_in_one_turn(project):
+    for i in range(20):
+        Path(str(i)).write_text("old")
+    script = Script([write(str(i), "new") for i in range(20)], "ok")
+    sm, sid, _ = await chat(project, script)
+    await sm.seed_message(sid, "edit")
+    assert all(Path(str(i)).read_text() == "new" for i in range(20))
+    await sm.control(sid, "/undo")
+    assert all(Path(str(i)).read_text() == "old" for i in range(20))
+
+
+async def test_diff_computation_does_not_block_core(project, monkeypatch):
+    import threading
+    from myclaude.core.tools.builtin import write_file
+    script = Script([write("a", "changed")], "ok")
+    sm, sid, _ = await chat(project, script)
+    await sm.seed_message(sid, "edit")
+    main = threading.get_ident()
+    diff = write_file._diff
+
+    def checked(*args):
+        assert threading.get_ident() != main
+        return diff(*args)
+
+    monkeypatch.setattr(write_file, "_diff", checked)
+    assert "+changed" in await sm.control(sid, "/diff")
