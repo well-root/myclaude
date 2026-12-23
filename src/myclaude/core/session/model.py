@@ -25,6 +25,7 @@ class Session:
     usage: Usage = field(default_factory=Usage, repr=False, compare=False)
     last_turn: Usage = field(default_factory=Usage, repr=False, compare=False)
     model_slots: asyncio.Semaphore | None = field(default=None, repr=False, compare=False)
+    plan: str | None = field(default=None, repr=False, compare=False)
     # Runtime only. Child agents share the same stop signal.
     stop_requested: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from myclaude.core.bus.envelope import HandlerError
+from myclaude.core.session.commands import CONTROL_COMMANDS
 from myclaude.core.bus.events import (
     SessionClosedEvent,
     SessionCreatedEvent,
@@ -22,6 +23,7 @@ from myclaude.core.session.model import Session, SessionMode
 from myclaude.core.session.store import SessionStore
 from myclaude.core.skills.loader import SkillLoader
 from myclaude.core.workspace import Workspace
+from myclaude.core.tools.registry import READ_ONLY
 
 if TYPE_CHECKING:
     from myclaude.core.llm.base import LLMProvider
@@ -105,7 +107,25 @@ class SessionManager:
             goal = content
             system_prompt_override: str | None = None
             tool_whitelist: list[str] | None = None
-            if content.startswith("/") and len(content) > 1:
+            command = content.split(maxsplit=1)[0].casefold() if content.strip() else ""
+            if command in CONTROL_COMMANDS:
+                raise HandlerError(-32602, "Use session.control for local commands")
+            if command == "/plan":
+                session.plan = ""
+            planning = session.plan is not None and command != "/approve"
+            if command == "/approve":
+                if not session.plan or content.strip() != "/approve":
+                    raise HandlerError(-32602, "No plan to approve")
+                system_prompt_override = "Execute this approved plan within existing permissions:\n" + session.plan
+                session.plan = None
+            elif planning:
+                session.plan = ""
+                system_prompt_override = (
+                    "Read-only planning. Produce a complete updated plan with acceptance tests. "
+                    "Do not execute. Ask the user to use /approve or /cancel-plan."
+                )
+                tool_whitelist = sorted(READ_ONLY)
+            elif content.startswith("/") and len(content) > 1:
                 parts = content[1:].split(None, 1)
                 skill_name = parts[0] if parts else ""
                 arguments = parts[1] if len(parts) > 1 else ""
@@ -154,7 +174,9 @@ class SessionManager:
                 ))
                 self._turns[sid] = turn
                 try:
-                    await turn
+                    outcome = await turn
+                    if planning and outcome and outcome.status == "success":
+                        session.plan = outcome.result.strip()
                 except asyncio.CancelledError:
                     if asyncio.current_task().cancelling():
                         raise
@@ -176,6 +198,17 @@ class SessionManager:
                     )
                 )
             return run_id
+
+    async def control(self, sid: str, content: str) -> str:
+        session = self._get_session(sid)
+        if not self.is_live(sid):
+            raise HandlerError(SESSION_CLOSED, "Session closed")
+        if self._locks[sid].locked():
+            raise HandlerError(SESSION_BUSY, "Session busy")
+        if content == "/cancel-plan":
+            session.plan = None
+            return "Plan cancelled"
+        raise HandlerError(-32602, "Unknown command")
 
     def cancel_run(self, sid: str, expected: str | None = None) -> str | None:
         current = self._active_runs.get(sid)
@@ -200,6 +233,7 @@ class SessionManager:
             return
         session.stop_requested.set()
         session.status = "closed"
+        session.plan = None
         session.updated_at = _now()
         self._store.write_meta(session)
         await self._bus.publish(

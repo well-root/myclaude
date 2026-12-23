@@ -210,6 +210,12 @@ class coreAPP:
         return SessionSendMessageResult(run_id=run_id)
 
     # 返回当前连接所拥有的会话用量。
+    async def control_handler(self, params: dict[str, Any]) -> dict:
+        assert self.sessions is not None
+        cmd = SessionSendMessageCommand.model_validate(params)
+        self._require_session(cmd.session_id)
+        return {"text": await self.sessions.control(cmd.session_id, cmd.content)}
+
     async def usage_handler(self, params: dict[str, Any]) -> dict:
         assert self.sessions is not None and self.config is not None
         sid = SessionGetHistoryCommand.model_validate(params).session_id
@@ -396,12 +402,14 @@ class coreAPP:
         server = SocketServer(self.config.host, self.config.port,self.broadcaster,trace=self.trace)
         server.on_session_disconnect = self.disconnect_session
         server.register("core.ping", self._handle_line)
+        server.register("session.control", self.control_handler)
         server.register("session.usage", self.usage_handler)
         server.register("run.cancel", self.cancel_handler)
         server.register("agent.run", self.agent_run_handler)
 
         server.register("event.subscribe", self.subscribe_handler)
         server.register("session.create", self.session_create_handler)
+        server.register("session.workflow", self.session_send_handler)
         server.register("session.send_message", self.session_send_handler)
         server.register(
             "session.get_history",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from myclaude.core.session.commands import CONTROL_COMMANDS, message_method
 import sys
 from concurrent.futures import Future
 from threading import Thread
@@ -164,6 +165,15 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter, resume: str 
                         continue
                     await sending
                     sending = None
+                if content.split(maxsplit=1)[0] in CONTROL_COMMANDS:
+                    try:
+                        result = await client.send_command("session.control", {
+                            "session_id": session_id, "content": content,
+                        })
+                        print(result["text"])
+                    except IpcError as exc:
+                        print(f"error: {exc}", file=sys.stderr)
+                    continue
                 if content.split(maxsplit=1)[0] == "/compact":
                     try:
                         summary = await client.send_command("session.compact", {
@@ -174,9 +184,14 @@ async def _chat_session(client: SocketClient, printer: ChatPrinter, resume: str 
                     except IpcError as exc:
                         print(f"error: compact failed ({exc})", file=sys.stderr)
                     continue
-                sending = asyncio.create_task(client.send_command(
-                    "session.send_message", {"session_id": session_id, "content": content}
-                ))
+                async def send(message):
+                    try:
+                        await client.send_command(message_method(message), {
+                            "session_id": session_id, "content": message,
+                        })
+                    except IpcError as exc:
+                        print(f"error: {exc}", file=sys.stderr)
+                sending = asyncio.create_task(send(content))
                 sending.add_done_callback(lambda _: printer.ready.set())
     finally:
         if sending is not None:

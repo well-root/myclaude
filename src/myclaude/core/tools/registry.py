@@ -6,6 +6,9 @@ from myclaude.core.tools.base import BaseTool, WorkspaceTool
 from myclaude.core.workspace import Workspace
 
 
+READ_ONLY = frozenset({"read_file", "list_dir", "grep", "glob"})
+
+
 class ToolRegistry:
     """All tools in a run use one workspace for both permissions and execution."""
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 import logging
 import asyncio
+from myclaude.core.session.commands import CONTROL_COMMANDS, message_method
 import json
 import time
 from typing import Any
@@ -779,6 +780,11 @@ class MyClaudeTuiApp(App[None]):
                 result = "\n".join(f"{s.id}  {s.updated_at}  {s.title!r}" for s in chats(self._workspace))
             elif not self._session_id or not self._client or self._busy:
                 result = "Wait for this run to finish"
+            elif cmd in CONTROL_COMMANDS:
+                reply = await self._client.send_command("session.control", {
+                    "session_id": self._session_id, "content": content,
+                })
+                result = reply["text"]
             elif cmd == "/usage":
                 stats = await self._client.send_command("session.usage", {"session_id":self._session_id})
                 result = format_usage(stats)
@@ -802,7 +808,7 @@ class MyClaudeTuiApp(App[None]):
         content = event.value.strip()
         if not content:
             return
-        if content.split()[0] in {"/sessions", "/resume", "/permissions", "/usage", "/stop"}:
+        if content.split()[0] in CONTROL_COMMANDS | {"/sessions", "/resume", "/permissions", "/usage", "/stop"}:
             event.text_area.text = ""
             await self._local_command(content)
             return
@@ -867,7 +873,7 @@ class MyClaudeTuiApp(App[None]):
             return
         try:
             await self._client.send_command(
-                "session.send_message",
+                message_method(content),
                 {
                     "session_id": self._session_id,
                     "content": content,
