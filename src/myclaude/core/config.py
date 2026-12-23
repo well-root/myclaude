@@ -6,7 +6,7 @@ from dotenv import dotenv_values
 import tomllib
 from dataclasses import dataclass,field
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from myclaude.core.workspace import Workspace
 
@@ -95,6 +95,15 @@ class LimitConfig(Settings):
 
 
 class WorkflowConfig(Settings):
+    lsp_command: list[str] = Field(default_factory=list, max_length=64)
+
+    @field_validator("lsp_command")
+    @classmethod
+    def absolute_server(cls, args):
+        if args and (not Path(args[0]).is_absolute() or Path(args[0]).suffix.lower() in {".bat", ".cmd"}):
+            raise ValueError("Expected an absolute executable path")
+        return args
+
     test_command: str = Field("", max_length=2048)
 
 

@@ -21,6 +21,7 @@ from myclaude.core.llm.base import LLMProvider
 from myclaude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from myclaude.core.loop import AgentLoop
 from myclaude.core.memory.loader import load_context_file
+from myclaude.core.tools.builtin.lsp import LspTool
 from myclaude.core.permissions import PermissionManager
 from myclaude.core.runs import RUN_DIR, new_run_id
 from myclaude.core.session.model import Session
@@ -338,6 +339,10 @@ class AgentRunner:
             note_tool=NoteSaveTool(store,session_id,run_id)
             if _ok(note_tool.name):
                 registry.register(note_tool)
+
+        if (self.config.workflow.lsp_command and _ok("lsp")
+                and self.config.shell.mode == "local"):
+            registry.register(LspTool(workspace, self.config.workflow.lsp_command))
 
         # 父 agent 只有在白名单允许时才拿得到 spawn_agent / agent_result
         if provider is not None and bus is not None and run_id is not None:
