@@ -137,6 +137,14 @@ def test_project_config_cannot_enable_automatic_commands(project):
     assert not get_workspace_config(Workspace()).workflow.test_command
 
 
+async def test_control_commands_never_become_model_messages(project):
+    script = Script("unexpected")
+    sm, sid, _ = await chat(project, script)
+    with pytest.raises(HandlerError):
+        await sm.seed_message(sid, "/remember local only")
+    assert not script.requests and not await sm.get_history(sid)
+
+
 async def test_checkpoint_released_on_close(project):
     s = Script([write("a","changed")], "ok")
     sm, sid, _ = await chat(project, s)

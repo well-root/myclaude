@@ -27,7 +27,7 @@ def is_sensitive_path(path: str | Path) -> bool:
             return True
         if (name == ".env" or name.startswith(".env.")) and name != ".env.example":
             return True
-        if previous == ".myclaude" and name in {"policy.toml", "policies"}:
+        if previous == ".myclaude" and name in {"policy.toml", "policies", "memory"}:
             return True
         previous = name
     return False

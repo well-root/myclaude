@@ -3,8 +3,10 @@ from pathlib import Path
 
 import pytest
 
+from myclaude.core.bus.envelope import HandlerError
 from myclaude.core.config import myclaudeconfig, _apply_toml
 from myclaude.core.llm.types import ToolCallBlock
+from myclaude.core.workspace import Workspace
 from .test_p3_workflow import Script, project, chat
 
 
@@ -19,6 +21,23 @@ async def test_map_returns_symbols_and_imports_without_executing_sources(project
     result = s.requests[-1][2][-1]["content"][0]["content"]
     assert "Parser.parse" in result and "logic.py" in result and "sys" in result
     assert "Hidden" not in result
+
+
+async def test_memory_persists_only_for_same_workspace(project):
+    sm, sid, _ = await chat(project, Script())
+    await sm.control(sid, "/remember Use frozen dataclasses")
+    with pytest.raises(HandlerError):
+        await sm.control(sid, "/remember password=private_marker")
+    script = Script("ok", "ok")
+    other, sid, _ = await chat(project, script)
+    await other.seed_message(sid, "hello")
+    assert "Use frozen dataclasses" in script.requests[0][0]
+    Path("branch").mkdir()
+    second = await other.create("chat", workspace=Workspace(project / "branch"))
+    assert "frozen" not in await other.control(second.id, "/memory")
+    await other.control(sid, "/forget 1")
+    await other.seed_message(sid, "hello")
+    assert "frozen" not in script.requests[1][0]
 
 
 # Real stdio process, deterministic protocol peer, no third-party LSP installation.

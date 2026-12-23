@@ -21,6 +21,7 @@ from myclaude.core.llm.base import LLMProvider
 from myclaude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from myclaude.core.loop import AgentLoop
 from myclaude.core.memory.loader import load_context_file
+from myclaude.core.memory.project import memory
 from myclaude.core.tools.builtin.repo_map import RepoMapTool
 from myclaude.core.tools.builtin.lsp import LspTool
 from myclaude.core.permissions import PermissionManager
@@ -164,6 +165,9 @@ class AgentRunner:
                 context.project_context = load_context_file(
                     workspace.resolve_path(".myclaude/context.md")
                 )
+                notes = memory(workspace)
+                if notes:
+                    context.project_context += "\nProject memory:\n" + notes
                 failure_reason = "llm_error"
                 base_provider:LLMProvider= (self.provider or AnthropicProvider(config.llm))
                 #开始埋trace

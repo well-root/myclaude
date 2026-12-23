@@ -217,6 +217,9 @@ class SessionManager:
         try:
             if not content.strip():
                 raise ValueError("Missing command")
+            if content.split()[0] in {"/memory", "/remember", "/forget"}:
+                from myclaude.core.memory.project import memory
+                return memory(session.workspace, content) or "No project memory"
             return await session.journal.control(session.workspace, content)
         except (ValueError, OSError, RuntimeError) as exc:
             raise HandlerError(-32602, str(exc)) from exc
