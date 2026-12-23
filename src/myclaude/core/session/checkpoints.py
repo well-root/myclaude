@@ -151,6 +151,7 @@ class Turn:
     files: dict[Path, Change] = field(default_factory=dict)
 
     settings: WorkflowConfig = field(default_factory=WorkflowConfig)
+    hook_failed: bool = False
     pending: set[asyncio.Task] = field(default_factory=set)
 
     def track(self, task: asyncio.Task):

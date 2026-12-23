@@ -182,6 +182,27 @@ async def invoke_tool(
                 elapsed(),
             )
 
+    from myclaude.core.session.checkpoints import current_turn
+    from uuid import uuid4
+    turn = current_turn.get() if tool.name in {"edit_file", "write_file"} else None
+
+    async def hook(phase):
+        command = getattr(turn.settings, phase)
+        if command:
+            call = ToolCallBlock(phase + "-" + uuid4().hex, "bash", {"command":command})
+            check = await invoke_tool(registry, call, bus, run_id,
+                                      permission_manager=permission_manager, session_id=session_id)
+            if check.is_error:
+                turn.hook_failed = True
+                state = "Write blocked" if phase == "before_write" else "File already written"
+                return await _fail(bus, run_id, tool_call, "hook_failed",
+                                   f"{phase} failed. {state}. {check.content[:1000]}", elapsed())
+
+    if turn:
+        failure = await hook("before_write")
+        if failure:
+            return failure
+
     # 只有工具调用本身参与重试。客户端收到最终事件后会关闭工具卡片。
     attempt = 1
     while True:
@@ -218,6 +239,11 @@ async def invoke_tool(
 
         await asyncio.sleep(_RETRY_BASE_S * 2 ** (attempt - 1))
         attempt += 1
+
+    if turn:
+        failure = await hook("after_write")
+        if failure:
+            return failure
 
     await _publish_outcome(
         bus,

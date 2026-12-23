@@ -133,8 +133,11 @@ class AgentLoop:
                 if (turn and turn.run == context.run_id
                         and self.test_command):
                     await turn.wait_for_workers()
-                outcome = await self._verify(context)
-                if not outcome or not outcome.is_error:
+                hook_failed = turn and turn.hook_failed
+                outcome = None if hook_failed else await self._verify(context)
+                if hook_failed:
+                    context.mark_failure("hook_failed")
+                elif not outcome or not outcome.is_error:
                     context.result=response.text or ""
                     context.mark_success()
                 elif (outcome.content.startswith("[exit ") and repairs < 2
