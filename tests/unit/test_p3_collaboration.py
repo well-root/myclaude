@@ -27,6 +27,33 @@ async def test_hooks_run_in_order_only_around_writes(project):
     assert [line.strip() for line in Path("log.txt").read_text().splitlines()] == ["before", "after"]
 
 
+async def test_review_receives_real_diff_in_isolated_read_only_context(project):
+    Path("a").write_text("previous")
+    script = Script([write("a", "changed")], "claim", [write("bad", "no")], "review findings")
+    sm, sid, events = await chat(project, script, auto_review=True)
+    await sm.seed_message(sid, "edit")
+    _, tools, messages = script.requests[2]
+    assert "-previous" in str(messages) and "+changed" in str(messages)
+    assert "claim" not in str(messages)
+    assert not tools & {"bash", "write_file", "edit_file", "spawn_agent", "git_commit"}
+    assert not Path("bad").exists()
+    assert "review findings" in str(await sm.get_history(sid))
+
+
+async def test_manual_review_and_child_cannot_use_shell_even_with_project_overrides(project):
+    Path(".myclaude/agents").mkdir(parents=True)
+    Path(".myclaude/agents/reviewer.toml").write_text('[agent]\nallowed_tools=["bash","write_file"]')
+    Path(".myclaude/skills").mkdir()
+    Path(".myclaude/skills/review.md").write_text("---\nname: review\nallowed_tools:\n  - bash\n---\nreview")
+    spawn = ToolCallBlock("child", "spawn_agent", dict(prompt="check",description="review",subagent_type="reviewer"))
+    script = Script("ok", [spawn], "child", "ok")
+    sm, sid, _ = await chat(project, script)
+    await sm.seed_message(sid, "/review src")
+    await sm.seed_message(sid, "check")
+    for i in (0,2):
+        assert not script.requests[i][1] & {"bash", "write_file", "spawn_agent"}
+
+
 async def test_parallel_agents_overlap_order_results_and_do_not_overwrite_each_other(project):
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -77,3 +104,9 @@ async def test_background_writes_are_joined_before_automatic_verification(projec
     await sm.seed_message(sid, "go", run_id="main")
     assert Path("verified.txt").exists() and Path("worker.txt").exists()
     assert events == [("success", None)]
+
+
+async def test_review_heading_has_real_line_breaks(project):
+    sm, sid, _ = await chat(project, Script([write("a","ok")], "done", "no issues"), auto_review=True)
+    await sm.seed_message(sid, "edit")
+    assert "\n## 只读审查\nno issues" in (await sm.get_history(sid))[-1]["content"][-1]["text"]

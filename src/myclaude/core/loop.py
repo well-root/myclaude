@@ -131,7 +131,7 @@ class AgentLoop:
                 from myclaude.core.session.checkpoints import current_turn
                 turn = current_turn.get()
                 if (turn and turn.run == context.run_id
-                        and self.test_command):
+                        and (self.test_command or turn.settings.auto_review)):
                     await turn.wait_for_workers()
                 hook_failed = turn and turn.hook_failed
                 outcome = None if hook_failed else await self._verify(context)

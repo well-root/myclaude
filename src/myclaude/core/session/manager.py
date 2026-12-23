@@ -110,7 +110,7 @@ class SessionManager:
             command = content.split(maxsplit=1)[0].casefold() if content.strip() else ""
             if command in CONTROL_COMMANDS:
                 raise HandlerError(-32602, "Use session.control for local commands")
-            if command == "/plan" and session.journal.active:
+            if command in {"/plan", "/review"} and session.journal.active:
                 raise HandlerError(SESSION_BUSY, "Background tasks still running")
             if command == "/plan":
                 session.plan = ""
@@ -147,6 +147,11 @@ class SessionManager:
                             ts=_now(),
                         )
                     )
+
+            if command == "/review":
+                tool_whitelist = sorted(READ_ONLY.intersection(tool_whitelist or READ_ONLY))
+                if not system_prompt_override:
+                    system_prompt_override = "Inspect the requested code in read-only mode."
 
             #先写进thread 再启动runner
             self._store.append_message(sid, "user", content)

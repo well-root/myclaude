@@ -25,7 +25,7 @@ from myclaude.core.tools.builtin.task_list import TaskListTool
 from myclaude.core.tools.builtin.task_update import TaskUpdateTool
 from myclaude.core.tools.builtin.write_file import EditFileTool, WriteFileTool
 from myclaude.core.tools.builtin.search import GlobTool, GrepTool
-from myclaude.core.tools.registry import ToolRegistry
+from myclaude.core.tools.registry import ToolRegistry, READ_ONLY
 from myclaude.core.tools.builtin.repo_map import RepoMapTool
 from myclaude.core.session.checkpoints import current_actor, current_turn
 from myclaude.core.workspace import Workspace
@@ -134,6 +134,9 @@ class SpawnAgentTool(BaseTool):
         profile:AgentProfile|None=None
         if p.subagent_type:
             profile = AgentProfileLoader(self._workspace).load(p.subagent_type)
+            if p.subagent_type.casefold() == "reviewer":
+                profile = profile or AgentProfile("reviewer", "", "Read-only review")
+                profile.allowed_tools = sorted(READ_ONLY.intersection(profile.allowed_tools or READ_ONLY))
 
         if p.run_in_background and self._scheduler:
             limits = self._scheduler.limits
@@ -234,7 +237,7 @@ class SpawnAgentTool(BaseTool):
         from myclaude.core.task.manager import TaskManager
 
         allowed: set[str] | None = (
-            set(profile.allowed_tools) if profile and profile.allowed_tools else None
+            set(profile.allowed_tools) if profile and (profile.allowed_tools or profile.name.casefold() == "reviewer") else None
         )
 
         def _allowed(name: str) -> bool:

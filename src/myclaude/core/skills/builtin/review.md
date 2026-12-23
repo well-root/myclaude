@@ -6,7 +6,7 @@ allowed_tools:
   - glob
   - grep
   - list_dir
-  - bash
+  - repo_map
 ---
 你是一位严格的代码审查员。请对以下目标路径进行全面的代码审查：
 
