@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from myclaude.core.bus.envelope import HandlerError
-from myclaude.core.config import myclaudeconfig
+from myclaude.core.config import myclaudeconfig, _apply_toml
 from myclaude.core.events import EventBus
 from myclaude.core.llm.types import LLMResponse, ToolCallBlock
 from myclaude.core.runner import AgentRunner
@@ -40,8 +40,10 @@ class Script:
         return LLMResponse("tool_use", reply)
 
 
-async def chat(project, script):
+async def chat(project, script, **options):
     cfg = myclaudeconfig()
+    if options:
+        _apply_toml(cfg, {"workflow": options})
     bus = EventBus()
     events = []
 
@@ -115,6 +117,24 @@ async def test_restore_validates_entire_batch_and_requires_explicit_delete(proje
     Path("b").write_text("two")
     await sm.control(sid, "/restore 1 --delete-new")
     assert Path("a").read_text() == "old" and not Path("b").exists()
+
+
+@pytest.mark.parametrize("fix", [True, False])
+async def test_automatic_verification_bounds_repairs_and_reports_failures(project, fix):
+    cmd = 'python -c "from pathlib import Path; import sys; sys.exit(Path(\'a\').read_text()!=\'ok\')"'
+    script = Script([write("a", "bad")], "done", [write("a", "ok" if fix else "bad")], "again", "again")
+    sm, sid, events = await chat(project, script, test_command=cmd)
+    await sm.seed_message(sid, "edit")
+    assert len(script.requests) == (4 if fix else 5)
+    assert "exit 1" in str(script.requests[2][2][-1])
+    assert events[-1] == (("success", None) if fix else ("failed", "verification_failed"))
+
+
+def test_project_config_cannot_enable_automatic_commands(project):
+    from myclaude.core.config import get_workspace_config
+    Path(".myclaude").mkdir()
+    Path(".myclaude/config.toml").write_text('[workflow]\ntest_command="echo unsafe"')
+    assert not get_workspace_config(Workspace()).workflow.test_command
 
 
 async def test_checkpoint_released_on_close(project):

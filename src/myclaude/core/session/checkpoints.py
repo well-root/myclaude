@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from myclaude.core.config import WorkflowConfig
+
 
 @dataclass
 class Change:
@@ -148,6 +150,7 @@ class Turn:
     run: str
     files: dict[Path, Change] = field(default_factory=dict)
 
+    settings: WorkflowConfig = field(default_factory=WorkflowConfig)
     pending: set[asyncio.Task] = field(default_factory=set)
 
     def track(self, task: asyncio.Task):
@@ -155,6 +158,11 @@ class Turn:
         self.journal.active.add(task)
         task.add_done_callback(self.pending.discard)
         task.add_done_callback(self.journal.active.discard)
+
+    async def wait_for_workers(self):
+        # Children can start their own background tasks before they exit.
+        while active := [task for task in self.pending if not task.done()]:
+            await asyncio.wait(active)
 
     def commit(self, path, before, after, replace):
         change = Change(before, after)

@@ -94,6 +94,10 @@ class LimitConfig(Settings):
     background_per_session: int = Field(3, ge=1)
 
 
+class WorkflowConfig(Settings):
+    test_command: str = Field("", max_length=2048)
+
+
 class ShellConfig(Settings):
     mode: Literal["local", "docker"] = "local"
     image: str = Field("alpine:3.21", pattern=r"^[A-Za-z0-9][A-Za-z0-9_./:@-]*$")
@@ -118,6 +122,7 @@ class myclaudeconfig:
     mcp:McpConfig=field(default_factory=McpConfig)
     budget: BudgetConfig = field(default_factory=BudgetConfig)
     limits: LimitConfig = field(default_factory=LimitConfig)
+    workflow: WorkflowConfig = field(default_factory=WorkflowConfig)
     shell: ShellConfig = field(default_factory=ShellConfig)
 
 
@@ -168,7 +173,7 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
             except tomllib.TOMLDecodeError as e:
                 raise SystemExit(f"Config parse error({config_path}): {e}") from e
             if position:
-                for section in ("core", "logging", "mcp", "shell", "limits", "budget", "trace"):
+                for section in ("core", "logging", "mcp", "shell", "limits", "budget", "trace", "workflow"):
                     data.pop(section, None)
             _apply_toml(config, data)
     _apply_env(config)
@@ -176,10 +181,10 @@ def _read_config(workspace: Workspace) -> myclaudeconfig:
 
 #解析toml文件并且写入config,若有错误推出进程
 def _apply_toml(config:myclaudeconfig,data:dict[str,Any])->None:
-    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp","budget","limits","shell"}
+    unknown=set(data.keys())-{"core","logging","agent","llm","trace","permission","compaction","mcp","budget","limits","shell","workflow"}
     if unknown:
         raise SystemExit(f"Unknown top-level config keys: {', '.join(sorted(unknown))}")
-    for name, cls in (("limits", LimitConfig), ("shell", ShellConfig), ("budget", BudgetConfig)):
+    for name, cls in (("workflow", WorkflowConfig), ("limits", LimitConfig), ("shell", ShellConfig), ("budget", BudgetConfig)):
         if name in data:
             try:
                 setattr(config, name, cls.model_validate(data[name]))

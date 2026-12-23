@@ -206,9 +206,10 @@ class AgentRunner:
                                 compact_threshold=config.compaction.auto_threshold,
                                 session_id=session_id_str,
                                 )
-                turn = Turn(session.journal if session else Journal(), run_id)
+                turn = Turn(session.journal if session else Journal(), run_id, settings=self.config.workflow)
                 token = current_turn.set(turn)
                 try:
+                    loop.test_command = self.config.workflow.test_command
                     await loop.run(context)
                 finally:
                     current_turn.reset(token)

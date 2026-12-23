@@ -32,6 +32,7 @@ class AgentLoop:
                 compact_threshold: float=0.80,
                 session_id:str="",
                 )->None:
+        self.test_command = ""
         self.provider = provider
         self.registry = registry
         self.bus = bus
@@ -41,8 +42,20 @@ class AgentLoop:
         self.compact_threshold =compact_threshold
 
 
+    async def _verify(self, context):
+        from myclaude.core.session.checkpoints import current_turn
+        from myclaude.core.llm.types import ToolCallBlock
+        from uuid import uuid4
+        turn = current_turn.get()
+        if not self.test_command or not turn or not turn.files or turn.run != context.run_id:
+            return None
+        request = ToolCallBlock("test-" + uuid4().hex, "bash", {"command": self.test_command})
+        return await invoke_tool(self.registry, request, self.bus, context.run_id,
+                                 permission_manager=self.permission_manager, session_id=self.session_id)
+
     #驱动计划和行动 感觉想react
     async def run(self,context: ExecutionContext) -> None:
+        repairs = 0
         while not context.is_done():
             context.step +=1
             await self.bus.publish(
@@ -115,8 +128,26 @@ class AgentLoop:
 
             #最终的检查部分
             if response.stop_reason in ("end_turn", "stop_sequence"):
-                context.result=response.text or ""
-                context.mark_success()
+                from myclaude.core.session.checkpoints import current_turn
+                turn = current_turn.get()
+                if (turn and turn.run == context.run_id
+                        and self.test_command):
+                    await turn.wait_for_workers()
+                outcome = await self._verify(context)
+                if not outcome or not outcome.is_error:
+                    context.result=response.text or ""
+                    context.mark_success()
+                elif (outcome.content.startswith("[exit ") and repairs < 2
+                      and context.step < context.max_steps):
+                    from myclaude.core.trace.privacy import redact
+                    repairs += 1
+                    feedback = "Verification failed. Fix the cause without weakening tests.\n"
+                    msg = {"role": "user", "content": [{"type": "text",
+                            "text": feedback + redact(outcome.content)[:4000]}]}
+                    context.messages.append(msg)
+                    context.new_messages.append(msg)
+                else:
+                    context.mark_failure("verification_failed")
             elif response.stop_reason != "tool_use":
                 context.mark_failure(response.stop_reason or "unknown_stop")
             elif not response.tool_calls:
