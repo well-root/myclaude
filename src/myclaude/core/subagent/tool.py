@@ -27,7 +27,7 @@ from myclaude.core.tools.builtin.write_file import EditFileTool, WriteFileTool
 from myclaude.core.tools.builtin.search import GlobTool, GrepTool
 from myclaude.core.tools.registry import ToolRegistry
 from myclaude.core.tools.builtin.repo_map import RepoMapTool
-from myclaude.core.session.checkpoints import current_turn
+from myclaude.core.session.checkpoints import current_actor, current_turn
 from myclaude.core.workspace import Workspace
 from myclaude.core.config import ShellConfig
 from myclaude.core.resources import Scheduler
@@ -203,7 +203,15 @@ class SpawnAgentTool(BaseTool):
                 description=description, ts=_now(),
             ))
             try:
-                await loop.run(context)
+                actor = current_actor.set(run_id)
+                try:
+                    await loop.run(context)
+                    turn = current_turn.get()
+                    if turn and run_id in turn.conflicts:
+                        context.result += "\nFile conflict: another agent wrote the same path."
+                        context.mark_failure("file_conflict")
+                finally:
+                    current_actor.reset(actor)
             except asyncio.CancelledError:
                 context.mark_failure("cancelled")
                 raise

@@ -151,6 +151,8 @@ class Turn:
     files: dict[Path, Change] = field(default_factory=dict)
 
     settings: WorkflowConfig = field(default_factory=WorkflowConfig)
+    owners: dict[Path, str] = field(default_factory=dict)
+    conflicts: set[str] = field(default_factory=set)
     hook_failed: bool = False
     pending: set[asyncio.Task] = field(default_factory=set)
 
@@ -166,9 +168,15 @@ class Turn:
             await asyncio.wait(active)
 
     def commit(self, path, before, after, replace):
+        actor = current_actor.get() or self.run
+        if self.owners.get(path, actor) != actor:
+            self.conflicts.add(actor)
+            raise ValueError("File conflict: another agent already changed this file")
         change = Change(before, after)
         self.journal.commit(self.run, path, change, replace)
         self.files[path] = change
+        self.owners[path] = actor
 
 
+current_actor: ContextVar[str] = ContextVar("current_actor", default="")
 current_turn: ContextVar[Turn | None] = ContextVar("current_turn", default=None)

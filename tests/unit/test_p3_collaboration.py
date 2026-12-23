@@ -27,6 +27,41 @@ async def test_hooks_run_in_order_only_around_writes(project):
     assert [line.strip() for line in Path("log.txt").read_text().splitlines()] == ["before", "after"]
 
 
+async def test_parallel_agents_overlap_order_results_and_do_not_overwrite_each_other(project):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    outputs = []
+    workers = {}
+
+    class Team:
+        async def chat(self, *, messages, step, run_id, **kwargs):
+            if run_id == "parent":
+                if step == 1:
+                    call = ToolCallBlock("group", "parallel_agents", {
+                        "tasks":[{"description":name, "prompt":name} for name in ["left","right"]]})
+                    return LLMResponse("tool_use", [call])
+                outputs.append(messages[-1]["content"][0]["content"])
+                return LLMResponse("end_turn", text="done")
+            worker = messages[0]["content"]
+            if step == 1:
+                if worker == "left":
+                    await asyncio.wait_for(entered.wait(), 2)
+                else:
+                    entered.set()
+                    await asyncio.wait_for(release.wait(), 2)
+                return LLMResponse("tool_use", [write("shared", worker)])
+            workers[worker] = messages[-1]["content"][0].get("is_error", False)
+            release.set()
+            return LLMResponse("end_turn", text=f"result-{worker}")
+
+    sm, sid, events = await chat(project, Team())
+    await sm.seed_message(sid, "go", run_id="parent")
+    assert workers == {"left": False, "right": True}
+    assert Path("shared").read_text() == "left"
+    assert outputs[0].index("result-left") < outputs[0].index("result-right")
+    assert "conflict" in outputs[0].lower()
+
+
 async def test_background_writes_are_joined_before_automatic_verification(project):
     async def reply(*, run_id, step, **kw):
         if step == 1:

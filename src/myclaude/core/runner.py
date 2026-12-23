@@ -29,6 +29,7 @@ from myclaude.core.runs import RUN_DIR, new_run_id
 from myclaude.core.session.model import Session
 from myclaude.core.session.checkpoints import current_turn, Journal, Turn
 from myclaude.core.session.store import SessionStore
+from myclaude.core.subagent.parallel import ParallelAgentsTool
 from myclaude.core.subagent import BackgroundTaskRegistry, SpawnAgentTool, AgentResultTool
 from myclaude.core.task.manager import TaskManager
 from myclaude.core.tools.builtin import (
@@ -371,6 +372,9 @@ class AgentRunner:
                         depth=0,
                     )
                 )
+                if _ok("parallel_agents"):
+                    registry.register(ParallelAgentsTool(
+                        registry, bus, run_id, session_id, self.permission_manager, self.scheduler))
             if _ok("agent_result"):
                 registry.register(AgentResultTool(self.task_registry, session_id=session_id))
 

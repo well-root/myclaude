@@ -41,6 +41,7 @@ class Usage:
 class Scheduler:
     def __init__(self, limits: LimitConfig) -> None:
         self.limits = limits
+        self.workers = asyncio.Semaphore(limits.background)
         self.models = asyncio.Semaphore(limits.model_calls)
         self.shells = asyncio.Semaphore(limits.shells)
 
